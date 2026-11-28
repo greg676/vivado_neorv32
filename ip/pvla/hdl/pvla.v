@@ -2,7 +2,7 @@
 // PVLA — PulseView logic analyzer, packaged as a Vivado catalog IP.
 //
 // Educational 4/8/16-channel packer: N samples fill one 32-bit USB word.
-// All three packers live; MMCM 400/200/100 MHz for 4/8/16 ch.
+// All three packers live; Clocking Wizard 400/200/100 MHz for 4/8/16 ch.
 // Au V2 + Ft+ FT601 first. SRAM/BRAM only. No DDR3, no QSPI, no NeoRV32.
 //
 // C_PHY        0 = FT601 (default)   1 = STREAM (m_axis_* for another PHY)
@@ -83,29 +83,67 @@ module pvla #(
 
     wire phy_clk = (C_PHY == 0) ? ft_clk : sample_clk;
     wire clk100, clk200, clk400, mmcm_locked;
+    (* keep = "true" *) wire clk_out4, clk_out5, clk_out6, clk_out7;
 
-    // Clocking Wizard / MMCM: 100/200/400 MHz for 16/8/4 ch. All three
-    // outputs exist. Selected rate follows C_NUM_CH (advertised MS/s).
+    // Clocking Wizard shape: 7 outs, enables. clk_out1/2/3 = 100/200/400.
     generate
         if (C_PHY == 0) begin : g_clk_wiz
-            pvla_clk_wiz u_clk_wiz (
-                .clk_in (ft_clk),
-                .rst    (~rst_n),
-                .clk100 (clk100),
-                .clk200 (clk200),
-                .clk400 (clk400),
-                .locked (mmcm_locked)
+            pvla_clk_wiz #(
+                .CLKOUT1_USED (1),
+                .CLKOUT2_USED (1),
+                .CLKOUT3_USED (1),
+                .CLKOUT4_USED (0),
+                .CLKOUT5_USED (0),
+                .CLKOUT6_USED (0),
+                .CLKOUT7_USED (0)
+            ) u_clk_wiz (
+                .clk_in1  (ft_clk),
+                .reset    (~rst_n),
+                .clk_out1 (clk100),
+                .clk_out2 (clk200),
+                .clk_out3 (clk400),
+                .clk_out4 (clk_out4),
+                .clk_out5 (clk_out5),
+                .clk_out6 (clk_out6),
+                .clk_out7 (clk_out7),
+                .locked   (mmcm_locked)
             );
         end else begin : g_no_mmcm
             assign clk100      = sample_clk;
             assign clk200      = sample_clk;
             assign clk400      = sample_clk;
+            assign clk_out4    = 1'b0;
+            assign clk_out5    = 1'b0;
+            assign clk_out6    = 1'b0;
+            assign clk_out7    = 1'b0;
             assign mmcm_locked = 1'b1;
         end
     endgenerate
 
-    wire samp_clk_mmcm = (C_NUM_CH == 4)  ? clk400 :
-                         (C_NUM_CH == 16) ? clk100 : clk200;
+    // Nibble/byte/halfword clock via BUFGMUX tree (16ch=100, 8ch=200, 4ch=400).
+    wire sel_not16 = (C_NUM_CH != 16);
+    wire sel_is4   = (C_NUM_CH == 4);
+    wire clk_lo;
+    wire samp_clk_mmcm;
+    generate
+        if (C_PHY == 0) begin : g_clk_tree
+            BUFGMUX_CTRL u_mux_lo (
+                .I0 (clk100),
+                .I1 (clk200),
+                .S  (sel_not16),
+                .O  (clk_lo)
+            );
+            BUFGMUX_CTRL u_mux_hi (
+                .I0 (clk_lo),
+                .I1 (clk400),
+                .S  (sel_is4),
+                .O  (samp_clk_mmcm)
+            );
+        end else begin : g_clk_wire
+            assign samp_clk_mmcm = (C_NUM_CH == 4)  ? clk400 :
+                                   (C_NUM_CH == 16) ? clk100 : clk200;
+        end
+    endgenerate
     wire samp_clk = (C_SAMPLE_CLK_SRC != 0) ? sample_clk : samp_clk_mmcm;
     wire cap_rst;
     wire samp_rst;

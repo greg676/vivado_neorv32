@@ -242,12 +242,6 @@
         <spirit:fileSetRef>
           <spirit:localName>xilinx_verilogsynthesis_view_fileset</spirit:localName>
         </spirit:fileSetRef>
-        <spirit:parameters>
-          <spirit:parameter>
-            <spirit:name>viewChecksum</spirit:name>
-            <spirit:value>1a2b3c4d</spirit:value>
-          </spirit:parameter>
-        </spirit:parameters>
       </spirit:view>
       <spirit:view>
         <spirit:name>xilinx_verilogbehavioralsimulation</spirit:name>
@@ -684,7 +678,7 @@
     </spirit:choice>
     <spirit:choice>
       <spirit:name>choice_list_clksrc</spirit:name>
-      <spirit:enumeration spirit:text="MMCM from ft_clk (400/200/100)">0</spirit:enumeration>
+      <spirit:enumeration spirit:text="Clocking Wizard from ft_clk (400/200/100)">0</spirit:enumeration>
       <spirit:enumeration spirit:text="External sample_clk">1</spirit:enumeration>
     </spirit:choice>
     <spirit:choice>
@@ -748,7 +742,6 @@
       <spirit:file>
         <spirit:name>hdl/pvla.v</spirit:name>
         <spirit:fileType>verilogSource</spirit:fileType>
-        <spirit:userFileType>CHECKSUM_00000000</spirit:userFileType>
       </spirit:file>
       <spirit:file>
         <spirit:name>xdc/ftplus_ft601_pt_alpha.xdc</spirit:name>
@@ -791,7 +784,6 @@
       <spirit:file>
         <spirit:name>xgui/pvla_v1_0.tcl</spirit:name>
         <spirit:fileType>tclSource</spirit:fileType>
-        <spirit:userFileType>CHECKSUM_00000000</spirit:userFileType>
         <spirit:userFileType>XGUI_VERSION_2</spirit:userFileType>
       </spirit:file>
     </spirit:fileSet>
@@ -893,7 +885,7 @@
       </xilinx:taxonomies>
       <xilinx:displayName>PVLA</xilinx:displayName>
       <xilinx:vendorDisplayName>greg676</xilinx:vendorDisplayName>
-      <xilinx:coreRevision>5</xilinx:coreRevision>
+      <xilinx:coreRevision>6</xilinx:coreRevision>
       <xilinx:upgrades>
         <xilinx:canUpgradeFrom>greg676:user:pvla:1.0</xilinx:canUpgradeFrom>
       </xilinx:upgrades>

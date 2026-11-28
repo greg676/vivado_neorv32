@@ -141,7 +141,7 @@ set_property value_validation_type pairs [ipx::get_user_parameters C_SAMPLE_DIV 
 set_property value_validation_pairs {{1 (50 Mword/s USB)} 1 {2} 2 {4} 4 {8} 8} [ipx::get_user_parameters C_SAMPLE_DIV -of_objects [ipx::current_core]]
 
 set_property value_validation_type pairs [ipx::get_user_parameters C_SAMPLE_CLK_SRC -of_objects [ipx::current_core]]
-set_property value_validation_pairs {{MMCM from ft_clk (400/200/100)} 0 {External sample_clk} 1} [ipx::get_user_parameters C_SAMPLE_CLK_SRC -of_objects [ipx::current_core]]
+set_property value_validation_pairs {{Clocking Wizard from ft_clk (400/200/100)} 0 {External sample_clk} 1} [ipx::get_user_parameters C_SAMPLE_CLK_SRC -of_objects [ipx::current_core]]
 
 set_property value_validation_type pairs [ipx::get_user_parameters C_INPUT_PATH -of_objects [ipx::current_core]]
 set_property value_validation_pairs {{Internal fabric} 0 {External pins} 1} [ipx::get_user_parameters C_INPUT_PATH -of_objects [ipx::current_core]]
@@ -225,7 +225,7 @@ proc setup_ip_gui {} {
 
   set page [ipgui::add_page -name {General} -component [ipx::current_core] -display_name {General}]
   ipgui::add_static_text -name {About} -component [ipx::current_core] -parent $page \
-    -text {PVLA packs 4/8/16 channels into 32-bit FT601 USB words. All three packers exist; mux by width. MMCM from ft_clk: 400/200/100 MHz for 4/8/16 ch = 50 Mword/s USB. Not 800/400/200. Default: Au V2, internal counter, IOBUF 245, TX-only host IN. 4 KiB WR-after-TXE. No DDR3. No NeoRV32.}
+    -text {PVLA packs 4/8/16 channels into 32-bit FT601 USB words. All three packers exist; mux by width. Clocking Wizard (7 outs, enables): 400/200/100 MHz for 4/8/16 ch = 50 Mword/s USB. Not 800/400/200. Default: Au V2, internal counter, IOBUF 245, TX-only host IN. 4 KiB WR-after-TXE. No DDR3. No NeoRV32.}
 
   set g [ipgui::add_group -name {Capture} -component [ipx::current_core] -parent $page -display_name {Capture}]
   foreach n {C_NUM_CH C_INPUT_PATH C_DEFAULT_SOURCE C_PRETRIG_SAMPLES C_DEFAULT_POST} {
@@ -242,8 +242,8 @@ proc setup_ip_gui {} {
     ipgui::add_param -name $n -component [ipx::current_core] -parent $g
   }
   ipgui::add_static_text -name {RateMath} -component [ipx::current_core] -parent $g \
-    -text {MMCM from ft_clk: 400/200/100 MHz for 4/8/16 ch. usb_Mword/s = C_SAMPLE_MHZ / (32/C_NUM_CH) / C_SAMPLE_DIV. Default div=1 -> 50 Mword/s USB. Not 800/400/200 (100 Mword/s bench fill). All three packers exist; mux by C_NUM_CH.}
-  set_param_properties C_SAMPLE_CLK_SRC {Sample clock} {MMCM from ft_clk (400/200/100 MHz for 4/8/16 ch) or external sample_clk.}
+    -text {Clocking Wizard from ft_clk (7 outs, enables): clk_out1/2/3 = 100/200/400 MHz for 16/8/4 ch. BUFGMUX tree picks the nibble/byte/halfword clock. usb_Mword/s = C_SAMPLE_MHZ / (32/C_NUM_CH) / C_SAMPLE_DIV. Default div=1 -> 50 Mword/s USB.}
+  set_param_properties C_SAMPLE_CLK_SRC {Sample clock} {Clocking Wizard from ft_clk (400/200/100 MHz for 4/8/16 ch, 7 outs with enables) or external sample_clk.}
   set_param_properties C_SAMPLE_MHZ {Advertised sample rate} {Safe set: 400/200/100 MS/s for 4/8/16 ch = 50 Mword/s USB. Not 800/400/200.} {} {$C_NUM_CH == 4 ? 400 : ($C_NUM_CH == 16 ? 100 : 200)}
   set_param_properties C_SAMPLE_DIV {Sample divider} {Extra 1/2/4/8 from the advertised rate. Default 1 keeps 50 Mword/s USB.}
 
@@ -267,8 +267,19 @@ setup_ip_gui
 set bd_grp [ipx::add_file_group -type {block_diagram_automation} {} [ipx::current_core]]
 ipx::add_file bd/bd.tcl [ipx::get_file_groups xilinx_blockdiagramautomation -of_objects [ipx::current_core]]
 
+# Real Clocking Wizard (PG065) when this script runs in Vivado. Zip catalog
+# still uses hdl/pvla_clk_wiz.v (same 7 outs / enables, MMCME2_ADV) because
+# a nested 2025.2 .xci cannot be hand-authored here.
+#   create_ip -name clk_wiz -vendor xilinx.com -library ip -version 6.0 \
+#     -module_name clk_wiz_pvla
+#   CONFIG.CLKOUT1_USED true  CONFIG.CLKOUT1_REQUESTED_OUT_FREQ 100.000
+#   CONFIG.CLKOUT2_USED true  CONFIG.CLKOUT2_REQUESTED_OUT_FREQ 200.000
+#   CONFIG.CLKOUT3_USED true  CONFIG.CLKOUT3_REQUESTED_OUT_FREQ 400.000
+#   CONFIG.CLKOUT4_USED false ... CONFIG.CLKOUT7_USED false
+#   CONFIG.PRIM_IN_FREQ 100.000  CONFIG.PRIMITIVE MMCM
+
 set_property previous_version_for_upgrade greg676:user:pvla:1.0 [ipx::current_core]
-set_property core_revision 4 [ipx::current_core]
+set_property core_revision 6 [ipx::current_core]
 
 ipx::create_xgui_files [ipx::current_core]
 ipx::update_checksums [ipx::current_core]

@@ -1,8 +1,12 @@
 # Vivado IP repository
 
-Add this directory once:
+Add this directory once (not the zip root, not `ip/pvla`):
 
-**Settings → IP → Repository →** `<repo>/ip`
+**Settings → IP → Repository →** `<unzip>/ip`
+
+GitHub zip unpacks as `vivado_neorv32-<branch>`. Vivado scans **one level**: it looks for `ip/pvla/component.xml`. Pointing at the unzip root or at `ip/pvla` shows **no IP**. Then **Refresh** the catalog. VLNV `greg676:user:pvla:1.0`.
+
+If it still misses: `python3 ip/pvla/scripts/check_pvla_ip.py` prints a component.xml vs packager dump. Do not run `pvla_vivado_ip.tcl` unless you have Vivado and want to regenerate checksums. Do not rewrite NeoRV32.
 
 | VLNV | GUI | Notes |
 |---|---|---|

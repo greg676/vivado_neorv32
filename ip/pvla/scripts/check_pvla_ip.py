@@ -149,12 +149,15 @@ def main() -> int:
     if re.search(r"\bneorv32\b", top_code, re.I):
         err("pvla.v must not instantiate NeoRV32")
     if "pvla_clk_wiz" not in top:
-        err("pvla.v must instantiate the MMCM clocking wizard (pvla_clk_wiz)")
+        err("pvla.v must instantiate the Clocking Wizard wrapper (pvla_clk_wiz)")
+    if "BUFGMUX_CTRL" not in top:
+        err("pvla.v must mux 100/200/400 through a BUFGMUX tree")
 
     packer = (IP / "hdl" / "pvla_word_packer.v").read_text()
     for token in (
         "g_pack4", "g_pack8", "g_pack16", "word_o", "C_NUM_CH",
         "word_o[31:28]", "word_o[31:24]", "word_o[31:16]",
+        "nibble_we", "byte_we",
     ):
         if token not in packer:
             err(f"pvla_word_packer.v missing {token}")
@@ -162,7 +165,10 @@ def main() -> int:
         err("simple packer must not use IDDR (SDR first cut)")
 
     wiz = (IP / "hdl" / "pvla_clk_wiz.v").read_text()
-    for token in ("MMCME2_BASE", "clk100", "clk200", "clk400", "CLKIN1_PERIOD"):
+    for token in (
+        "MMCME2_ADV", "clk_out1", "clk_out7", "CLKOUT1_USED", "CLKOUT7_USED",
+        "CLKIN1_PERIOD",
+    ):
         if token not in wiz:
             err(f"pvla_clk_wiz.v missing {token}")
     if "neorv32" in wiz.lower():
@@ -228,7 +234,7 @@ def main() -> int:
     for token in (
         "C_NUM_CH", "C_PHY", "C_BOARD", "C_INPUT_PATH", "C_PAD_MODE",
         "C_SAMPLE_DIV", "C_SAMPLE_CLK_SRC", "init_gui", "usb_Mword",
-        "400/200/100", "50 Mword/s", "MMCM",
+        "400/200/100", "50 Mword/s", "Clocking Wizard",
     ):
         if token not in gui:
             err(f"xgui missing {token}")
@@ -245,7 +251,9 @@ def main() -> int:
     if "pvla_word_packer.v" not in pkg:
         err("packager must include the visible word packer")
     if "pvla_clk_wiz.v" not in pkg:
-        err("packager must include the MMCM clocking wizard wrapper")
+        err("packager must include the Clocking Wizard wrapper")
+    if "create_ip" not in pkg or "clk_wiz" not in pkg:
+        err("packager must show create_ip clk_wiz (7 outs, enables)")
     if "C_PAD_MODE" not in pkg:
         err("packager GUI must offer C_PAD_MODE (IOBUF vs ALWAYS_DRIVE)")
     if "400/200/100" not in pkg and "400 MS/s" not in pkg:
@@ -284,6 +292,7 @@ def main() -> int:
         print("PVLA IP check FAILED:")
         for e in ERRORS:
             print(f"  - {e}")
+        dump_catalog_gaps()
         return 1
     print("PVLA IP check PASS")
     print(f"  IP dir : {IP}")
@@ -291,7 +300,29 @@ def main() -> int:
     print("  Packer : 4/8/16 ch -> 32-bit USB word (visible RTL)")
     print("  PHY    : Au PR #18/#19 Lucid WR, 4 KiB, IOBUF default, RX unused")
     print("  XDC    : PT_ALPHA / PT_V2 / AU_V2 DATA[0:13] match pin maps")
+    dump_catalog_gaps()
     return 0
+
+
+def dump_catalog_gaps() -> None:
+    """Exact component.xml vs packager (why a zip repo can show no IP)."""
+    xml = (IP / "component.xml").read_text()
+    pkg = (IP / "pvla_vivado_ip.tcl").read_text()
+    print("CATALOG DUMP (component.xml vs pvla_vivado_ip.tcl)")
+    xml_files = re.findall(r"<spirit:name>([^<]+)</spirit:name>\s*<spirit:fileType>", xml)
+    xml_xdc = re.findall(r"<spirit:name>(xdc/[^<]+)</spirit:name>", xml)
+    print("  xml files :", ", ".join(xml_files) if xml_files else "(none)")
+    print("  xml xdc   :", ", ".join(xml_xdc))
+    m_xml_rev = re.search(r"<xilinx:coreRevision>(\d+)</xilinx:coreRevision>", xml)
+    m_pkg_rev = re.search(r"core_revision\s+(\d+)", pkg)
+    print(f"  xml coreRevision : {m_xml_rev.group(1) if m_xml_rev else '?'}")
+    print(f"  pkg core_revision: {m_pkg_rev.group(1) if m_pkg_rev else '?'}")
+    print(f"  xml CHECKSUM_00000000 : {'yes' if 'CHECKSUM_00000000' in xml else 'no'}")
+    print(f"  xml nested fileInfo   : {'yes' if 'xilinx:fileInfo' in xml else 'no (PR #31)'}")
+    print(f"  pkg scoped_to_ref     : {'yes' if 'scoped_to_ref' in pkg else 'no'}")
+    print(f"  xml PHY path          : ../../platforms/alchitry-au-v2/rtl/ft601/")
+    print("  repo path that catalogs: <unzip>/ip  (finds ip/pvla/component.xml)")
+    print("  repo path that misses  : <unzip> root or <unzip>/ip/pvla")
 
 
 if __name__ == "__main__":
