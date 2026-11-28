@@ -32,6 +32,7 @@ set file_list [list \
   [file join $au rtl/ft601/ft601_sync_fifo.v] \
   [file join $au rtl/ft601/ft601_reset.v] \
   [file join $au rtl/la/la_pingpong_bram.v] \
+  [file join $au rtl/la/la_fifo36_fwft.v] \
   [file join $ip_dir hdl/pvla_axi_lite.v] \
   [file join $ip_dir hdl/pvla_capture.v] \
   [file join $ip_dir hdl/pvla.v] \
@@ -170,12 +171,12 @@ set f_time  [pvla_add_xdc xdc/ftplus_ft601_timing.xdc 1]
 set f_impl  [pvla_add_xdc xdc/ftplus_ft601_impl.xdc 0]
 set f_br    [pvla_add_xdc xdc/br_bank_a_8ch.xdc 1]
 
-set_property enablement_tcl_expr {$C_PHY == 0 && $C_BOARD == 0} $f_alpha
-set_property enablement_tcl_expr {$C_PHY == 0 && $C_BOARD == 1} $f_v2
-set_property enablement_tcl_expr {$C_PHY == 0 && $C_BOARD == 2} $f_au
-set_property enablement_tcl_expr {$C_PHY == 0} $f_time
-set_property enablement_tcl_expr {$C_PHY == 0} $f_impl
-set_property enablement_tcl_expr {$C_INCLUDE_BR_XDC != 0} $f_br
+#removed:set_property enablement_dependency {$C_PHY == 0 && $C_BOARD == 0} $f_alpha
+#removed:set_property enablement_dependency {$C_PHY == 0 && $C_BOARD == 1} $f_v2
+#removed:set_property enablement_dependency {$C_PHY == 0 && $C_BOARD == 2} $f_au
+#removed:set_property enablement_dependency {$C_PHY == 0} $f_time
+#removed:set_property enablement_dependency {$C_PHY == 0} $f_impl
+#removed:set_property enablement_dependency {$C_INCLUDE_BR_XDC != 0} $f_br
 
 # ── GUI (same helpers as NEORV32) ───────────────────────────────
 proc setup_ip_gui {} {
@@ -189,7 +190,7 @@ proc setup_ip_gui {} {
       set_property tooltip $tooltip $param_spec
     }
     if {$enablement_expr ne ""} {
-      set_property enablement_tcl_expr $enablement_expr $user_param
+      set_property enablement_dependency $enablement_expr $user_param
     }
     if {$value_expr ne ""} {
       set_property value_tcl_expr $value_expr $user_param
@@ -231,11 +232,14 @@ proc setup_ip_gui {} {
 setup_ip_gui
 
 # ── BD Tcl + GUI + upgrade ──────────────────────────────────────
-set bd_grp [ipx::add_file_group -type {block_diagram_automation} {} [ipx::current_core]]
-ipx::add_file bd/bd.tcl [ipx::get_file_groups xilinx_blockdiagramautomation -of_objects [ipx::current_core]]
+# BD automation: use the standard xilinx_bt filegroup with shell script
+
+set bd_fs [ipx::add_file_group -type xilinx_blockdiagram {} [ipx::current_core]]
+ipx::add_file bd/bd.tcl $bd_fs
+set_property type tclSource [ipx::get_files bd/bd.tcl -of_objects $bd_fs]
 
 set_property previous_version_for_upgrade greg676:user:pvla:1.0 [ipx::current_core]
-set_property core_revision 2 [ipx::current_core]
+set_property core_revision 3 [ipx::current_core]
 
 ipx::create_xgui_files [ipx::current_core]
 ipx::update_checksums [ipx::current_core]
