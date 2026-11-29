@@ -8,5 +8,6 @@ vivado_project_pvla_bd/
 __pycache__/
 *.pyc
 *.vvp
+host/libsigrok-pvla/tests/test_unpack
 bitstreams/*.bit
 bitstreams/*.ltx

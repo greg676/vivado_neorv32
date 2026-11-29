@@ -1,0 +1,548 @@
+/*
+ * This file is part of the libsigrok project.
+ *
+ * Copyright (C) 2026 Gregory Jackson
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#include <config.h>
+#include <stdlib.h>
+#include <string.h>
+#include <dlfcn.h>
+#include "protocol.h"
+
+/*
+ * D3XX is loaded at open(), not compile time. Jetson often has
+ * libftd3xx.so without ftd3xx.h. DWORD is 32-bit in the ARM64 SDK.
+ */
+typedef uint32_t pvla_dword;
+typedef pvla_dword pvla_status;
+
+struct pvla_d3xx_api {
+	void *lib;
+	pvla_status (*Create)(void *id, pvla_dword flags, void **handle);
+	pvla_status (*Close)(void *handle);
+	pvla_status (*SetPipeTimeout)(void *h, unsigned char pipe, pvla_dword ms);
+	pvla_status (*SetStreamPipe)(void *h, unsigned char all_w,
+			unsigned char all_r, unsigned char pipe, pvla_dword size);
+	pvla_status (*ClearStreamPipe)(void *h, unsigned char all_w,
+			unsigned char all_r, unsigned char pipe);
+	pvla_status (*AbortPipe)(void *h, unsigned char pipe);
+	pvla_status (*ReadPipeEx)(void *h, unsigned char pipe, unsigned char *buf,
+			pvla_dword len, pvla_dword *got, pvla_dword timeout);
+	pvla_status (*ReadPipeAsync)(void *h, unsigned char pipe, unsigned char *buf,
+			pvla_dword len, pvla_dword *got, void *ov);
+	pvla_status (*GetOverlappedResult)(void *h, void *ov, pvla_dword *got,
+			int wait);
+	pvla_status (*InitializeOverlapped)(void *h, void *ov);
+	pvla_status (*ReleaseOverlapped)(void *h, void *ov);
+};
+
+struct pvla_d3xx {
+	struct pvla_d3xx_api api;
+	void *handle;
+	unsigned char ov[PVLA_NFLIGHT][PVLA_OV_BYTES];
+	unsigned char *urb[PVLA_NFLIGHT];
+	int ov_inited[PVLA_NFLIGHT];
+	int active[PVLA_NFLIGHT];
+	int stream_on;
+};
+
+#define PVLA_FT_OK		0
+#define PVLA_FT_IO_PENDING	32
+#define PVLA_FT_OPEN_BY_INDEX	1
+
+static struct pvla_d3xx_api d3xx_shared;
+static int d3xx_tried;
+
+static int d3xx_bind(struct pvla_d3xx_api *api)
+{
+	const char *path;
+	char *err;
+
+	path = getenv("FTD3XX_LIB");
+	if (!path || !path[0])
+		path = "/opt/ftdi/d3xx/libftd3xx.so";
+
+	api->lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+	if (!api->lib) {
+		api->lib = dlopen("libftd3xx.so", RTLD_NOW | RTLD_LOCAL);
+		if (!api->lib) {
+			sr_info("D3XX not loaded (%s); Scan still works, acquire uses libusb.",
+				dlerror());
+			return SR_ERR;
+		}
+	}
+
+#define PVLA_DLSYM(field, symbol) do { \
+	dlerror(); \
+	api->field = dlsym(api->lib, symbol); \
+	err = dlerror(); \
+	if (err || !api->field) { \
+		sr_err("D3XX missing %s (%s).", symbol, err ? err : "NULL"); \
+		dlclose(api->lib); \
+		api->lib = NULL; \
+		return SR_ERR; \
+	} \
+} while (0)
+
+	PVLA_DLSYM(Create, "FT_Create");
+	PVLA_DLSYM(Close, "FT_Close");
+	PVLA_DLSYM(SetPipeTimeout, "FT_SetPipeTimeout");
+	PVLA_DLSYM(SetStreamPipe, "FT_SetStreamPipe");
+	PVLA_DLSYM(ClearStreamPipe, "FT_ClearStreamPipe");
+	PVLA_DLSYM(AbortPipe, "FT_AbortPipe");
+	PVLA_DLSYM(ReadPipeEx, "FT_ReadPipeEx");
+	PVLA_DLSYM(ReadPipeAsync, "FT_ReadPipeAsync");
+	PVLA_DLSYM(GetOverlappedResult, "FT_GetOverlappedResult");
+	PVLA_DLSYM(InitializeOverlapped, "FT_InitializeOverlapped");
+	PVLA_DLSYM(ReleaseOverlapped, "FT_ReleaseOverlapped");
+#undef PVLA_DLSYM
+
+	sr_info("D3XX loaded from %s.", path);
+	return SR_OK;
+}
+
+static int d3xx_ensure(void)
+{
+	if (d3xx_tried)
+		return d3xx_shared.lib ? SR_OK : SR_ERR;
+	d3xx_tried = 1;
+	memset(&d3xx_shared, 0, sizeof(d3xx_shared));
+	return d3xx_bind(&d3xx_shared);
+}
+
+static void send_logic(const struct sr_dev_inst *sdi, void *data, size_t length)
+{
+	struct sr_datafeed_packet packet;
+	struct sr_datafeed_logic logic;
+	struct dev_context *devc;
+	size_t n;
+
+	devc = sdi->priv;
+	if (!length)
+		return;
+
+	n = length;
+	if (devc->limit_samples &&
+	    devc->samples_sent + n / 1 > devc->limit_samples)
+		n = (size_t)(devc->limit_samples - devc->samples_sent);
+
+	if (!n)
+		return;
+
+	packet.type = SR_DF_LOGIC;
+	packet.payload = &logic;
+	logic.length = n;
+	logic.unitsize = 1;
+	logic.data = data;
+	sr_session_send(sdi, &packet);
+	devc->samples_sent += n;
+}
+
+static int session_list(struct sr_dev_inst *sdi, unsigned char pipe,
+			uint32_t length)
+{
+	struct sr_usb_dev_inst *usb;
+	struct dev_context *devc;
+	unsigned char pkt[20];
+	int got = 0;
+	int rc;
+
+	usb = sdi->conn;
+	devc = sdi->priv;
+	memset(pkt, 0, sizeof(pkt));
+	devc->sess++;
+	pkt[0] = (unsigned char)(devc->sess);
+	pkt[1] = (unsigned char)(devc->sess >> 8);
+	pkt[2] = (unsigned char)(devc->sess >> 16);
+	pkt[3] = (unsigned char)(devc->sess >> 24);
+	pkt[4] = pipe;
+	pkt[8] = (unsigned char)(length);
+	pkt[9] = (unsigned char)(length >> 8);
+	pkt[10] = (unsigned char)(length >> 16);
+	pkt[11] = (unsigned char)(length >> 24);
+	rc = libusb_bulk_transfer(usb->devhdl, PVLA_EP_SESSION, pkt, 20, &got, 1000);
+	if (rc != 0 || got != 20) {
+		sr_err("FT601 session list failed: %s.", libusb_error_name(rc));
+		return SR_ERR;
+	}
+	return SR_OK;
+}
+
+static void d3xx_release(struct pvla_d3xx *d)
+{
+	unsigned int i;
+
+	if (!d)
+		return;
+	if (d->handle && d->api.AbortPipe)
+		d->api.AbortPipe(d->handle, PVLA_PIPE_IN);
+	if (d->stream_on && d->handle && d->api.ClearStreamPipe) {
+		d->api.ClearStreamPipe(d->handle, 0, 1, 0);
+		d->api.ClearStreamPipe(d->handle, 0, 0, PVLA_PIPE_IN);
+		d->stream_on = 0;
+	}
+	for (i = 0; i < PVLA_NFLIGHT; i++) {
+		if (d->ov_inited[i] && d->handle && d->api.ReleaseOverlapped)
+			d->api.ReleaseOverlapped(d->handle, d->ov[i]);
+		d->ov_inited[i] = 0;
+		g_free(d->urb[i]);
+		d->urb[i] = NULL;
+	}
+	if (d->handle && d->api.Close)
+		d->api.Close(d->handle);
+	d->handle = NULL;
+}
+
+static int d3xx_open(struct sr_dev_inst *sdi)
+{
+	struct dev_context *devc = sdi->priv;
+	struct pvla_d3xx *d;
+	pvla_status st;
+	unsigned int i;
+
+	if (d3xx_ensure() != SR_OK)
+		return SR_ERR;
+
+	d = g_malloc0(sizeof(*d));
+	d->api = d3xx_shared;
+	st = d->api.Create((void *)(uintptr_t)0, PVLA_FT_OPEN_BY_INDEX, &d->handle);
+	if (st != PVLA_FT_OK || !d->handle) {
+		sr_err("FT_Create failed (%u).", (unsigned)st);
+		g_free(d);
+		return SR_ERR;
+	}
+	d->api.SetPipeTimeout(d->handle, PVLA_PIPE_IN, 1000);
+	st = d->api.SetStreamPipe(d->handle, 0, 1, 0, PVLA_CHUNK_BYTES);
+	if (st != PVLA_FT_OK)
+		sr_warn("FT_SetStreamPipe 4 KiB status %u; overlapped IN still tried.",
+			(unsigned)st);
+	else
+		d->stream_on = 1;
+
+	for (i = 0; i < PVLA_NFLIGHT; i++) {
+		d->urb[i] = g_malloc(PVLA_CHUNK_BYTES);
+		memset(d->ov[i], 0, sizeof(d->ov[i]));
+		if (d->api.InitializeOverlapped(d->handle, d->ov[i]) != PVLA_FT_OK) {
+			sr_err("FT_InitializeOverlapped %u failed.", i);
+			d3xx_release(d);
+			g_free(d);
+			return SR_ERR;
+		}
+		d->ov_inited[i] = 1;
+	}
+
+	devc->d3xx = d;
+	devc->use_d3xx = 1;
+	sr_info("Opened PVLA via D3XX overlapped IN, 4 KiB × %d.", PVLA_NFLIGHT);
+	return SR_OK;
+}
+
+static int libusb_open_match(struct sr_dev_inst *sdi)
+{
+	struct sr_dev_driver *di = sdi->driver;
+	struct drv_context *drvc = di->context;
+	struct sr_usb_dev_inst *usb = sdi->conn;
+	libusb_device **devlist;
+	struct libusb_device_descriptor des;
+	int i, n, rc;
+
+	n = libusb_get_device_list(drvc->sr_ctx->libusb_ctx, &devlist);
+	if (n < 0)
+		return SR_ERR;
+
+	for (i = 0; i < n; i++) {
+		if (libusb_get_device_descriptor(devlist[i], &des) != 0)
+			continue;
+		if (des.idVendor != PVLA_VID || des.idProduct != PVLA_PID)
+			continue;
+		if (libusb_get_bus_number(devlist[i]) != usb->bus)
+			continue;
+		if (libusb_get_device_address(devlist[i]) != usb->address)
+			continue;
+		rc = libusb_open(devlist[i], &usb->devhdl);
+		libusb_free_device_list(devlist, 1);
+		if (rc != 0) {
+			sr_err("libusb_open: %s.", libusb_error_name(rc));
+			return SR_ERR;
+		}
+		libusb_set_auto_detach_kernel_driver(usb->devhdl, 1);
+		rc = libusb_claim_interface(usb->devhdl, PVLA_USB_IFACE_COMM);
+		if (rc != 0) {
+			sr_err("claim IF0: %s.", libusb_error_name(rc));
+			libusb_close(usb->devhdl);
+			usb->devhdl = NULL;
+			return SR_ERR;
+		}
+		rc = libusb_claim_interface(usb->devhdl, PVLA_USB_IFACE_DATA);
+		if (rc != 0) {
+			sr_err("claim IF1: %s.", libusb_error_name(rc));
+			libusb_release_interface(usb->devhdl, PVLA_USB_IFACE_COMM);
+			libusb_close(usb->devhdl);
+			usb->devhdl = NULL;
+			return SR_ERR;
+		}
+		return SR_OK;
+	}
+	libusb_free_device_list(devlist, 1);
+	return SR_ERR;
+}
+
+SR_PRIV int pvla_dev_open(struct sr_dev_inst *sdi)
+{
+	struct dev_context *devc = sdi->priv;
+
+	if (d3xx_open(sdi) == SR_OK)
+		return SR_OK;
+	sr_info("D3XX open failed; using libusb 4 KiB session IN.");
+	devc->use_d3xx = 0;
+	return libusb_open_match(sdi);
+}
+
+SR_PRIV int pvla_dev_close(struct sr_dev_inst *sdi)
+{
+	struct dev_context *devc = sdi->priv;
+	struct sr_usb_dev_inst *usb = sdi->conn;
+
+	pvla_abort_acquisition(sdi);
+	if (devc->d3xx) {
+		d3xx_release(devc->d3xx);
+		g_free(devc->d3xx);
+		devc->d3xx = NULL;
+	}
+	if (usb && usb->devhdl) {
+		libusb_release_interface(usb->devhdl, PVLA_USB_IFACE_DATA);
+		libusb_release_interface(usb->devhdl, PVLA_USB_IFACE_COMM);
+		libusb_close(usb->devhdl);
+		usb->devhdl = NULL;
+	}
+	return SR_OK;
+}
+
+static void check_limit(const struct sr_dev_inst *sdi)
+{
+	struct dev_context *devc = sdi->priv;
+
+	if (devc->limit_samples && devc->samples_sent >= devc->limit_samples)
+		pvla_acquisition_stop((struct sr_dev_inst *)sdi);
+}
+
+static int d3xx_start_async(struct pvla_d3xx *d, unsigned slot)
+{
+	pvla_dword dummy = 0;
+	pvla_status st;
+
+	st = d->api.ReadPipeAsync(d->handle, PVLA_FIFO_CH0, d->urb[slot],
+				  PVLA_CHUNK_BYTES, &dummy, d->ov[slot]);
+	if (st != PVLA_FT_OK && st != PVLA_FT_IO_PENDING)
+		return SR_ERR;
+	d->active[slot] = 1;
+	return SR_OK;
+}
+
+static int d3xx_poll(int fd, int revents, void *cb_data)
+{
+	const struct sr_dev_inst *sdi = cb_data;
+	struct dev_context *devc = sdi->priv;
+	struct pvla_d3xx *d;
+	unsigned int i;
+	pvla_dword got;
+	pvla_status st;
+
+	(void)fd;
+	(void)revents;
+
+	if (!devc->acquisition_running)
+		return TRUE;
+	d = devc->d3xx;
+	if (!d)
+		return FALSE;
+
+	for (i = 0; i < PVLA_NFLIGHT; i++) {
+		if (!d->active[i])
+			continue;
+		got = 0;
+		st = d->api.GetOverlappedResult(d->handle, d->ov[i], &got, 0);
+		if (st == PVLA_FT_IO_PENDING)
+			continue;
+		d->active[i] = 0;
+		if (st == PVLA_FT_OK && got) {
+			send_logic(sdi, d->urb[i], got);
+			check_limit(sdi);
+			if (!devc->acquisition_running)
+				return TRUE;
+		}
+		if (devc->acquisition_running && d3xx_start_async(d, i) != SR_OK) {
+			sr_err("FT_ReadPipeAsync re-queue failed.");
+			pvla_acquisition_stop((struct sr_dev_inst *)sdi);
+			return TRUE;
+		}
+	}
+	return TRUE;
+}
+
+static void LIBUSB_CALL usb_transfer_cb(struct libusb_transfer *xfer)
+{
+	struct sr_dev_inst *sdi = xfer->user_data;
+	struct dev_context *devc;
+	int rc;
+
+	if (!sdi)
+		return;
+	devc = sdi->priv;
+	if (xfer->status == LIBUSB_TRANSFER_COMPLETED && xfer->actual_length > 0) {
+		send_logic(sdi, xfer->buffer, (size_t)xfer->actual_length);
+		check_limit(sdi);
+	} else if (xfer->status != LIBUSB_TRANSFER_CANCELLED &&
+		   xfer->status != LIBUSB_TRANSFER_COMPLETED) {
+		sr_dbg("IN URB status %s.", libusb_error_name(xfer->status));
+	}
+
+	if (!devc->acquisition_running)
+		return;
+	if (session_list(sdi, PVLA_PIPE_IN, PVLA_CHUNK_BYTES) != SR_OK) {
+		pvla_acquisition_stop(sdi);
+		return;
+	}
+	rc = libusb_submit_transfer(xfer);
+	if (rc != 0) {
+		sr_err("re-submit IN: %s.", libusb_error_name(rc));
+		pvla_acquisition_stop(sdi);
+	}
+}
+
+static int usb_poll(int fd, int revents, void *cb_data)
+{
+	struct timeval tv = { 0, 0 };
+	const struct sr_dev_inst *sdi = cb_data;
+	struct drv_context *drvc = sdi->driver->context;
+
+	(void)fd;
+	(void)revents;
+	libusb_handle_events_timeout(drvc->sr_ctx->libusb_ctx, &tv);
+	return TRUE;
+}
+
+SR_PRIV void pvla_abort_acquisition(const struct sr_dev_inst *sdi)
+{
+	struct dev_context *devc = sdi->priv;
+	struct pvla_d3xx *d;
+	unsigned int i;
+
+	if (!devc)
+		return;
+	devc->acquisition_running = 0;
+	d = devc->d3xx;
+	if (d && d->handle && d->api.AbortPipe)
+		d->api.AbortPipe(d->handle, PVLA_PIPE_IN);
+	for (i = 0; i < PVLA_NFLIGHT; i++) {
+		if (devc->transfers[i])
+			libusb_cancel_transfer(devc->transfers[i]);
+	}
+}
+
+static void free_usb_urbs(struct dev_context *devc)
+{
+	unsigned int i;
+
+	for (i = 0; i < PVLA_NFLIGHT; i++) {
+		if (devc->transfers[i]) {
+			libusb_free_transfer(devc->transfers[i]);
+			devc->transfers[i] = NULL;
+		}
+		g_free(devc->usb_buf[i]);
+		devc->usb_buf[i] = NULL;
+	}
+	devc->submitted = 0;
+}
+
+SR_PRIV int pvla_acquisition_start(const struct sr_dev_inst *sdi)
+{
+	struct dev_context *devc = sdi->priv;
+	struct drv_context *drvc = sdi->driver->context;
+	struct sr_usb_dev_inst *usb = sdi->conn;
+	unsigned int i;
+	int rc;
+
+	devc->samples_sent = 0;
+	devc->acquisition_running = 1;
+	std_session_send_df_header(sdi);
+
+	if (devc->use_d3xx && devc->d3xx) {
+		for (i = 0; i < PVLA_NFLIGHT; i++) {
+			if (d3xx_start_async(devc->d3xx, i) != SR_OK) {
+				sr_err("FT_ReadPipeAsync start failed on slot %u.", i);
+				pvla_abort_acquisition(sdi);
+				std_session_send_df_end(sdi);
+				return SR_ERR;
+			}
+		}
+		sr_session_source_add(sdi->session, -1, 0, 10, d3xx_poll,
+				      (void *)sdi);
+		return SR_OK;
+	}
+
+	if (!usb || !usb->devhdl) {
+		sr_err("No USB handle for libusb acquire.");
+		devc->acquisition_running = 0;
+		std_session_send_df_end(sdi);
+		return SR_ERR;
+	}
+
+	for (i = 0; i < PVLA_NFLIGHT; i++) {
+		if (session_list((struct sr_dev_inst *)sdi, PVLA_PIPE_IN,
+				 PVLA_CHUNK_BYTES) != SR_OK) {
+			pvla_abort_acquisition(sdi);
+			free_usb_urbs(devc);
+			std_session_send_df_end(sdi);
+			return SR_ERR;
+		}
+		devc->usb_buf[i] = g_malloc(PVLA_CHUNK_BYTES);
+		devc->transfers[i] = libusb_alloc_transfer(0);
+		libusb_fill_bulk_transfer(devc->transfers[i], usb->devhdl,
+					  PVLA_PIPE_IN, devc->usb_buf[i],
+					  PVLA_CHUNK_BYTES, usb_transfer_cb,
+					  (void *)sdi, 1000);
+		rc = libusb_submit_transfer(devc->transfers[i]);
+		if (rc != 0) {
+			sr_err("submit IN: %s.", libusb_error_name(rc));
+			pvla_abort_acquisition(sdi);
+			free_usb_urbs(devc);
+			std_session_send_df_end(sdi);
+			return SR_ERR;
+		}
+		devc->submitted++;
+	}
+	usb_source_add(sdi->session, drvc->sr_ctx, 100, usb_poll, (void *)sdi);
+	return SR_OK;
+}
+
+SR_PRIV int pvla_acquisition_stop(struct sr_dev_inst *sdi)
+{
+	struct dev_context *devc = sdi->priv;
+	struct drv_context *drvc = sdi->driver->context;
+
+	if (!devc->acquisition_running)
+		return SR_OK;
+	pvla_abort_acquisition(sdi);
+	if (devc->use_d3xx)
+		sr_session_source_remove(sdi->session, -1);
+	else
+		usb_source_remove(sdi->session, drvc->sr_ctx);
+	free_usb_urbs(devc);
+	std_session_send_df_end(sdi);
+	return SR_OK;
+}

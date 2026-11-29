@@ -81,10 +81,12 @@ Ft+ stays on top. Bottom is the instrument. **SRAM / RAM bitstream only** — ne
 
 | Path | What |
 |---|---|
+| [`human/`](human/README.md) | Enterprise TOC: Tcl, bitstream, `pulseview-pvla`, SRAM only, D3XX wrapper notes |
 | [`ip/pvla/`](https://github.com/greg676/vivado_neorv32/tree/pvla/ip/pvla) | Catalog IP `greg676:user:pvla:1.0` (BD GUI, 1–8 channels, Ft+ XDC scoped to the IP) |
 | [`platforms/alchitry-au-v2/`](https://github.com/greg676/vivado_neorv32/tree/pvla/platforms/alchitry-au-v2) | Proven Au PHY + 335 MiB/s capture |
 | [`platforms/alchitry-platinum-v2/`](https://github.com/greg676/vivado_neorv32/tree/pvla/platforms/alchitry-platinum-v2) | Pt loopback, sampler, optional MIG7 256 MB buffer |
 | [`host/`](https://github.com/greg676/vivado_neorv32/tree/pvla/platforms/alchitry-au-v2/host) | Canonical Au libusb/D3XX loopback + capture (symlink to the Au platform host) |
+| [`host/libsigrok-pvla/`](https://github.com/greg676/vivado_neorv32/tree/pvla/platforms/alchitry-au-v2/host/libsigrok-pvla) | libsigrok 0.5.2 `pvla` driver — PulseView 0.4.2 Scan lists **PVLA Alchitry Au V2 Ft+** |
 
 PVLA in Vivado: **Settings → IP → Repository →** `<unzip>/ip`, drop **PVLA**, 1–8 channels, `C_BOARD=AU_V2`.
 
