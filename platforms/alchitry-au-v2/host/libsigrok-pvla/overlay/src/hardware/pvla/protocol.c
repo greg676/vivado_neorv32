@@ -355,13 +355,15 @@ static int d3xx_set_transfer_params(struct pvla_d3xx_api *api)
 	return SR_OK;
 }
 
-static int d3xx_open(struct sr_dev_inst *sdi)
+static int d3xx_open(const struct sr_dev_inst *sdi)
 {
 	struct dev_context *devc = sdi->priv;
 	struct pvla_d3xx *d;
 	pvla_status st;
 	unsigned int i;
 
+	if (devc->d3xx)
+		return SR_OK;
 	if (d3xx_ensure() != SR_OK)
 		return SR_ERR;
 
@@ -780,6 +782,15 @@ SR_PRIV int pvla_acquisition_start(const struct sr_dev_inst *sdi)
 	struct sr_usb_dev_inst *usb = sdi->conn;
 	unsigned int i;
 	int rc;
+
+	/* PulseView keeps the session after Stop (no close). Re-open D3XX. */
+	if (devc->use_d3xx && !devc->d3xx) {
+		sr_info("Re-opening D3XX after Stop.");
+		if (d3xx_open(sdi) != SR_OK) {
+			sr_err("D3XX re-open after Stop failed.");
+			return SR_ERR;
+		}
+	}
 
 	devc->samples_sent = 0;
 	devc->acquisition_running = 1;

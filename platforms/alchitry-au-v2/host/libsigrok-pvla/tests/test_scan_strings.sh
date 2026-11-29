@@ -59,6 +59,14 @@ if grep -q 'g_idle_add' "$PROTO_C"; then
 	exit 1
 fi
 grep -q 'd3xx_finish' "$PROTO_C"
+if ! awk '/^SR_PRIV int pvla_acquisition_start\(/,/^SR_PRIV int pvla_acquisition_stop/' "$PROTO_C" | grep -q 'd3xx_open'; then
+	echo "FAIL: acquisition_start must re-open D3XX after Stop" >&2
+	exit 1
+fi
+if ! awk '/^SR_PRIV int pvla_acquisition_stop\(/,/^}/' "$PROTO_C" | grep -q 'd3xx_finish'; then
+	echo "FAIL: acquisition_stop must d3xx_finish so Scan/Run works again" >&2
+	exit 1
+fi
 if awk '/^SR_PRIV void pvla_abort_acquisition\(/,/^}/' "$PROTO_C" | grep -q 'AbortPipe('; then
 	echo "FAIL: abort_acquisition must not AbortPipe" >&2
 	exit 1
