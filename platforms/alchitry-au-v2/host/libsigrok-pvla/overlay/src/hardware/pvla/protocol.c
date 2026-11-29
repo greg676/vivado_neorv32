@@ -66,13 +66,17 @@ struct pvla_d3xx {
 };
 
 #define PVLA_FT_OK		0
-/* linux-arm-v8 enum (Windows D2XX numeric is 32). Status 24 is in-flight. */
+/* linux-arm-v8 enum: PENDING 24, INCOMPLETE 25. Windows D2XX PENDING is 32. */
 #define PVLA_FT_IO_PENDING	24
+#define PVLA_FT_IO_INCOMPLETE	25
 #define PVLA_FT_IO_PENDING_WIN	32
+#define PVLA_D3XX_POLL_FD	(-1)
+#define PVLA_D3XX_STOP_FD	(-2)
 
-static int d3xx_status_pending(pvla_status st)
+static int d3xx_status_wait(pvla_status st)
 {
-	return st == PVLA_FT_IO_PENDING || st == PVLA_FT_IO_PENDING_WIN;
+	return st == PVLA_FT_IO_PENDING || st == PVLA_FT_IO_INCOMPLETE
+	    || st == PVLA_FT_IO_PENDING_WIN;
 }
 
 /* FT_OPEN_BY_SERIAL_NUMBER is 1; INDEX is 0x10. */
@@ -477,7 +481,7 @@ static int d3xx_start_async(struct pvla_d3xx *d, unsigned slot)
 
 	st = d->api.ReadPipeAsync(d->handle, PVLA_FIFO_CH0, d->urb[slot],
 				  d->chunk_bytes, &dummy, d->ov[slot]);
-	if (st != PVLA_FT_OK && !d3xx_status_pending(st)) {
+	if (st != PVLA_FT_OK && !d3xx_status_wait(st)) {
 		d->urb_error = 1;
 		sr_err("FT_ReadPipeAsync slot %u status %u (chunk %u).",
 		       slot, (unsigned)st, d->chunk_bytes);
@@ -485,6 +489,30 @@ static int d3xx_start_async(struct pvla_d3xx *d, unsigned slot)
 	}
 	d->active[slot] = 1;
 	return SR_OK;
+}
+
+/* Runs after d3xx_poll returns. Never call pvla_acquisition_stop from poll. */
+static int d3xx_deferred_stop(int fd, int revents, void *cb_data)
+{
+	struct sr_dev_inst *sdi = cb_data;
+	struct dev_context *devc = sdi->priv;
+
+	(void)fd;
+	(void)revents;
+	devc->stop_scheduled = 0;
+	pvla_acquisition_stop(sdi);
+	return FALSE;
+}
+
+static void d3xx_schedule_stop(const struct sr_dev_inst *sdi)
+{
+	struct dev_context *devc = sdi->priv;
+
+	if (devc->stop_scheduled)
+		return;
+	devc->stop_scheduled = 1;
+	sr_session_source_add(sdi->session, PVLA_D3XX_STOP_FD, 0, 0,
+			      d3xx_deferred_stop, (void *)sdi);
 }
 
 static int d3xx_poll(int fd, int revents, void *cb_data)
@@ -510,7 +538,7 @@ static int d3xx_poll(int fd, int revents, void *cb_data)
 			continue;
 		got = 0;
 		st = d->api.GetOverlappedResult(d->handle, d->ov[i], &got, 0);
-		if (d3xx_status_pending(st))
+		if (d3xx_status_wait(st))
 			continue;
 		d->active[i] = 0;
 		if (st == PVLA_FT_OK && got) {
@@ -531,7 +559,7 @@ static int d3xx_poll(int fd, int revents, void *cb_data)
 		}
 	}
 	if (devc->stop_pending)
-		pvla_acquisition_stop((struct sr_dev_inst *)sdi);
+		d3xx_schedule_stop(sdi);
 	return TRUE;
 }
 
@@ -730,6 +758,7 @@ SR_PRIV int pvla_acquisition_start(const struct sr_dev_inst *sdi)
 	devc->samples_sent = 0;
 	devc->acquisition_running = 1;
 	devc->stop_pending = 0;
+	devc->stop_scheduled = 0;
 	devc->submitted = 0;
 	memset(devc->need_session, 0, sizeof(devc->need_session));
 	memset(devc->inflight, 0, sizeof(devc->inflight));
@@ -745,8 +774,8 @@ SR_PRIV int pvla_acquisition_start(const struct sr_dev_inst *sdi)
 				return SR_ERR;
 			}
 		}
-		sr_session_source_add(sdi->session, -1, 0, 10, d3xx_poll,
-				      (void *)sdi);
+		sr_session_source_add(sdi->session, PVLA_D3XX_POLL_FD, 0, 10,
+				      d3xx_poll, (void *)sdi);
 		return SR_OK;
 	}
 
@@ -798,9 +827,12 @@ SR_PRIV int pvla_acquisition_stop(struct sr_dev_inst *sdi)
 	if (!devc->use_d3xx)
 		drain_cancelled_urbs(sdi);
 	if (was_running && sdi->session) {
-		if (devc->use_d3xx)
-			sr_session_source_remove(sdi->session, -1);
-		else
+		if (devc->use_d3xx) {
+			sr_session_source_remove(sdi->session, PVLA_D3XX_POLL_FD);
+			if (devc->stop_scheduled)
+				sr_session_source_remove(sdi->session,
+							 PVLA_D3XX_STOP_FD);
+		} else
 			usb_source_remove(sdi->session, drvc->sr_ctx);
 		std_session_send_df_end(sdi);
 	}

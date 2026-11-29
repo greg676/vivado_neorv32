@@ -39,10 +39,15 @@ if grep -A6 'FT_ReadPipeAsync start failed' "$PROTO_C" | grep -q 'pvla_abort_acq
 	echo "FAIL: D3XX start fail must not call pvla_abort_acquisition" >&2
 	exit 1
 fi
-# Jetson linux-arm-v8 FT_IO_PENDING is 24, not Windows 32.
+# Jetson linux-arm-v8 FT_IO_PENDING is 24, INCOMPLETE is 25.
 grep -q '#define PVLA_FT_IO_PENDING	24' "$PROTO_C"
+grep -q '#define PVLA_FT_IO_INCOMPLETE	25' "$PROTO_C"
 if grep -E -q '#define PVLA_FT_IO_PENDING	32([^0-9]|$)'; then
 	echo "FAIL: PVLA_FT_IO_PENDING must be 24 on Jetson D3XX" >&2
+	exit 1
+fi
+if awk '/^static int d3xx_poll\(/,/^static int usb_xfer_index/' "$PROTO_C" | grep -q 'pvla_acquisition_stop'; then
+	echo "FAIL: d3xx_poll must not call pvla_acquisition_stop" >&2
 	exit 1
 fi
 echo "PASS scan strings: PVLA Alchitry Au V2 Ft+ (pvla)"

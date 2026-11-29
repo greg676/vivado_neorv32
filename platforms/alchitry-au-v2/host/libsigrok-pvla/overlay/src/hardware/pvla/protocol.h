@@ -55,6 +55,7 @@ struct dev_context {
 	uint64_t samples_sent;
 	int acquisition_running;
 	int stop_pending;
+	int stop_scheduled;
 	int use_d3xx;
 
 	/* libusb acquire (IF0 session + IF1 bulk IN). */
