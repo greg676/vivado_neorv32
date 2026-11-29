@@ -8,7 +8,7 @@ Named PulseView **0.4.2** / libsigrok **0.5.2** hardware driver so Connect → S
 | Driver long name | `PVLA Alchitry Au V2 Ft+` |
 | Scan device | **`PVLA Alchitry Au V2 Ft+ with 8 channels`** |
 | USB | `0403:601f` only (not FT2232 JTAG `0403:6010`) |
-| IN | D3XX overlapped, 4 KiB URBs (`~/ft601-host/d3xx/unpack/linux-arm-v8`) |
+| IN | D3XX overlapped 256 KiB–1 MiB (`FT_SetTransferParams` before `FT_Create`; `~/ft601-host/d3xx/unpack/linux-arm-v8`). Libusb fallback stays 4 KiB. |
 | Channels | D0–D7 @ 200 MHz advertised |
 
 Stock Ubuntu PulseView does **not** know this VID/PID. Rebuild libsigrok 0.5.2 with this overlay; keep the distro PulseView 0.4.2 binary.
