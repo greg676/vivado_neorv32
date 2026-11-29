@@ -70,13 +70,16 @@ struct pvla_d3xx {
 #define PVLA_FT_OPEN_BY_INDEX	0x00000010
 
 /*
- * Linux D3XX FT_TRANSFER_CONF: BOOL is bool (1 byte), not Windows int.
- * sizeof == 40, dwURBBufferSize at pipe+8. The int layout is 56 bytes and
- * never applies 256 KiB URBs (default 32 KiB) so FT_ReadPipeAsync fails.
+ * Jetson linux-arm-v8 Types.h: typedef unsigned int BOOL (4 bytes).
+ * sizeof(FT_TRANSFER_CONF)==56, dwURBBufferSize at pipe+12. Same as the
+ * proven host that #includes ftd3xx.h. GitHub copies with typedef bool
+ * BOOL are 40 bytes and FT_SetTransferParams returns FT_INVALID_PARAMETER.
  */
+typedef unsigned int pvla_ft_bool;
+
 struct pvla_pipe_xfer_conf {
-	uint8_t fPipeNotUsed;
-	uint8_t fNonThreadSafeTransfer;
+	pvla_ft_bool fPipeNotUsed;
+	pvla_ft_bool fNonThreadSafeTransfer;
 	uint8_t bURBCount;
 	uint16_t wURBBufferCount;
 	uint32_t dwURBBufferSize;
@@ -86,9 +89,9 @@ struct pvla_pipe_xfer_conf {
 struct pvla_xfer_conf {
 	uint16_t wStructSize;
 	struct pvla_pipe_xfer_conf pipe[2];
-	uint8_t fStopReadingOnURBUnderrun;
-	uint8_t fBitBangMode;
-	uint8_t fKeepDeviceSideBufferAfterReopen;
+	pvla_ft_bool fStopReadingOnURBUnderrun;
+	pvla_ft_bool fBitBangMode;
+	pvla_ft_bool fKeepDeviceSideBufferAfterReopen;
 };
 
 static unsigned pvla_d3xx_chunk(unsigned want)

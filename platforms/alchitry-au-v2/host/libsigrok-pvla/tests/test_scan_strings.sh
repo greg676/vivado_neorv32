@@ -29,7 +29,11 @@ fi
 grep -q 'PVLA_D3XX_CHUNK_MIN' "$PROTO_H"
 grep -q '256u \* 1024u' "$PROTO_H"
 grep -q 'FT_SetTransferParams' "$PROTO_C"
-grep -q 'uint8_t fNonThreadSafeTransfer' "$PROTO_C"
+grep -q 'typedef unsigned int pvla_ft_bool' "$PROTO_C"
+if grep -q 'uint8_t fNonThreadSafeTransfer' "$PROTO_C"; then
+	echo "FAIL: BOOL must be unsigned int (Types.h), not uint8_t" >&2
+	exit 1
+fi
 # Failed ReadPipeAsync must not AbortPipe (D3XX libusb SIGABRT).
 if grep -A6 'FT_ReadPipeAsync start failed' "$PROTO_C" | grep -q 'pvla_abort_acquisition'; then
 	echo "FAIL: D3XX start fail must not call pvla_abort_acquisition" >&2
