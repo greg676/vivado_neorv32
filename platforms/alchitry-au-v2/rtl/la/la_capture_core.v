@@ -7,8 +7,10 @@
 // 8 ch / 200 MS/s = 50 Mword/s USB: one packed word every 2 ft_clk when
 // the cascade has room. Sampler enable is wr_ready && rate_div, not
 // PHY tx_ready / TXE. Dump starts at occupancy >= 1024 (14:31 live
-// wrap 00 01 02 03). Independent-bank write-count dump is not used.
-// TXE only pops. FIFO36 owns ADDRB.
+// wrap 00 01 02 03). 15:48 wrap prefix then skip-4 tails: freeze fill
+// and cascade xfer for each 4 KiB dump so wrap holds the whole buffer.
+// Independent-bank write-count dump is not used. TXE only pops.
+// FIFO36 owns ADDRB.
 module la_capture_core #(
     parameter [1:0] SOURCE = 2'd0
 ) (
@@ -51,7 +53,7 @@ module la_capture_core #(
             rate_div <= ~rate_div;
     end
 
-    wire pat_en = wr_ready && rate_div;
+    wire pat_en = wr_ready && rate_div && !dump_active;
 
     assign source_sel = SOURCE;
     assign samp_word  = {s3, s2, s1, s0};

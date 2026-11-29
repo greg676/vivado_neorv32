@@ -20,8 +20,12 @@ module tb_la_capture_data;
     integer     mid_bubbles = 0;
     integer     burst_pos = 0;
     integer     seen_wr = 0;
+    integer     skip4 = 0;
+    integer     prev_last = -1;
+    integer     w0, w3;
     reg [31:0]  exp;
     reg [31:0]  data_d;
+    reg [31:0]  sample;
     reg         wr_d;
 
     assign ft_data = 32'bz;
@@ -64,12 +68,24 @@ module tb_la_capture_data;
                 wr_low = wr_low + 1;
                 b = got_n * 4;
                 exp = {b[7:0]+8'd3, b[7:0]+8'd2, b[7:0]+8'd1, b[7:0]};
+                sample = (ft_data === exp) ? ft_data : data_d;
                 if (ft_data !== exp && data_d !== exp) begin
                     if (errors < 12)
                         $display("FAIL n=%0d pad=0x%08x dly=0x%08x exp=0x%08x",
                                  got_n, ft_data, data_d, exp);
                     errors = errors + 1;
                 end
+                w0 = sample[7:0];
+                w3 = sample[31:24];
+                if (prev_last >= 0 && w0 !== ((prev_last + 1) & 8'hff)) begin
+                    if (((w0 - prev_last) & 8'hff) == 5)
+                        skip4 = skip4 + 1;
+                    if (errors < 16)
+                        $display("FAIL skip n=%0d prev=%02x next=%02x",
+                                 got_n, prev_last[7:0], w0[7:0]);
+                    errors = errors + 1;
+                end
+                prev_last = w3;
                 got_n = got_n + 1;
                 burst_pos = burst_pos + 1;
                 if (burst_pos == 1024)
@@ -85,14 +101,18 @@ module tb_la_capture_data;
                 end
             end
         end
-        $display("tb_la_capture_data got=%0d wr_low=%0d wr_high=%0d mid_bubbles=%0d errors=%0d",
-                 got_n, wr_low, wr_high, mid_bubbles, errors);
+        $display("tb_la_capture_data got=%0d wr_low=%0d wr_high=%0d mid_bubbles=%0d skip4=%0d errors=%0d",
+                 got_n, wr_low, wr_high, mid_bubbles, skip4, errors);
         if (got_n < WANT) begin
             $display("FAIL short dump %0d < %0d", got_n, WANT);
             errors = errors + 1;
         end
         if (mid_bubbles != 0) begin
             $display("FAIL PHY WR bubbles mid 4 KiB burst");
+            errors = errors + 1;
+        end
+        if (skip4 != 0) begin
+            $display("FAIL skip-4 count=%0d (live 15:48 57→5c tails)", skip4);
             errors = errors + 1;
         end
         if (got_n >= WANT && errors == 0)

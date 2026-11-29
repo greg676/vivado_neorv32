@@ -2,9 +2,13 @@
 // Two 4 KiB FIFO36 banks cascaded as one 8 KiB FWFT in front of the
 // PR #18 PHY. Sampler enable is wr_ready (occupancy), never TXE.
 //
-// Live 14:31: start dump when occupancy >= 1024, then WR-hold 1024.
-// Independent-bank write-count dump (3eb4c17 / 14:41) → 0 USB samples.
-// Do not wait on FIFO EMPTY/FULL to *start* dumping. TXE only pops.
+// Live 14:31 / 15:48: occupancy >= 1024 starts dump (independent-bank
+// write-count 3eb4c17 / 14:41 → 0 USB). 15:48 then skip-4 in each 4 KiB
+// tail (57→5c at byte 1656, then +5 every 4) because fill kept running
+// at 50 Mword/s while dump popped at 100 MHz. Freeze the source and the
+// f0→f1 xfer for the 1024-word dump so wrap holds for the whole buffer.
+// Start dump when the dump bank is full (or total occ>=1024 and f0 empty)
+// so f1 holds a frozen 4 KiB. TXE only pops.
 //
 // Synth: two FIFO36E1 FWFT cascaded (1024x32). Icarus: behavioral
 // dual-BRAM with the same occupancy dump. ADDRB lives in the FIFO.
@@ -32,6 +36,7 @@ module la_pingpong_bram #(
 
     wire [11:0] occ;
     wire        has_word;
+    wire        dump_arm;
     reg         dumping;
     reg [9:0]   beat;
 
@@ -48,17 +53,14 @@ module la_pingpong_bram #(
             beat    <= 10'd0;
         end else if (!dumping) begin
             beat <= 10'd0;
-            // Occupancy watermark — not EMPTY, not FULL, not write-count
-            // filled[] on independent banks.
-            if (occ >= WORDS[11:0])
+            // Frozen 4 KiB in the dump bank — not EMPTY-to-start (14:04
+            // 0 USB), not write-count on independent banks (3eb4c17).
+            if (dump_arm)
                 dumping <= 1'b1;
         end else if (pop) begin
             if (beat == 10'd1023) begin
-                beat <= 10'd0;
-                // Stay in dump if a full bank remains (1:1 fill). Drop
-                // if occupancy fell below 4 KiB (50 Mword/s refill).
-                if (occ < WORDS[11:0])
-                    dumping <= 1'b0;
+                beat     <= 10'd0;
+                dumping  <= 1'b0;
             end else
                 beat <= beat + 10'd1;
         end
@@ -87,7 +89,8 @@ module la_pingpong_bram #(
     wire        s2_bypass= take2 && !s1_v && issue_d;
     wire [31:0] ram_q    = rsel ? rd1 : rd0;
 
-    assign wr_ready = (used != DEPTH[11:0]);
+    assign dump_arm = (occ >= WORDS[11:0]);
+    assign wr_ready = (used < WORDS[11:0]) && !dumping;
     assign occ      = used;
     assign has_word = s2_v;
     assign tx_data  = s2;
@@ -118,7 +121,7 @@ module la_pingpong_bram #(
             issue_d         <= 1'b0;
             overflow_sticky <= 1'b0;
         end else begin
-            if (wr_valid && !wr_ready && s2_v)
+            if (wr_valid && (used == DEPTH[11:0]))
                 overflow_sticky <= 1'b1;
 
             if (push)
@@ -162,12 +165,14 @@ module la_pingpong_bram #(
 `else
     wire        full0, empty0, full1, empty1;
     wire [31:0] mid;
-    wire        push = wr_valid && !full0;
-    // Cascade always — do not wait on dumping to move words into f1.
-    wire        xfer = !empty0 && !full1;
+    wire        push = wr_valid && !full0 && !dumping;
+    // Freeze the cascade during dump (15:48 skip-4: xfer+pop on FIFO36
+    // FWFT dropped a stored word every USB beat in each 4 KiB tail).
+    wire        xfer = !dumping && !empty0 && !full1;
     reg [11:0]  occ_r;
 
-    assign wr_ready = !full0;
+    assign dump_arm = full1 || ((occ >= WORDS[11:0]) && empty0);
+    assign wr_ready = !full0 && !dumping && !dump_arm;
     assign occ      = occ_r;
     assign has_word = !empty1;
 
@@ -200,7 +205,7 @@ module la_pingpong_bram #(
             overflow_sticky <= 1'b0;
             occ_r           <= 12'd0;
         end else begin
-            if (wr_valid && full0 && dumping)
+            if (wr_valid && full0 && !dumping)
                 overflow_sticky <= 1'b1;
             case ({push, pop})
                 2'b10: occ_r <= occ_r + 12'd1;

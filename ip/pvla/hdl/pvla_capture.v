@@ -9,9 +9,11 @@
 //
 // One sample per samp_clk/C_SAMPLE_DIV. N samples fill one 32-bit USB word.
 // Packed words land in cascaded FIFO36E1 FWFT banks (8 KiB).
-// Dump starts at occupancy >= 1024 (14:31 live wrap). FT601 245
-// commits USB IN on 4 KiB. Independent-bank dump is not used.
-// FIFO36 owns ADDRB: a fabric read pointer plus TXE was the live skip-4.
+// Dump starts at occupancy >= 1024 (14:31 live wrap). 15:48 then
+// skip-4 in each 4 KiB tail — freeze packer + f0→f1 xfer while
+// dumping so wrap holds the whole buffer. FT601 245 commits USB IN
+// on 4 KiB. Independent-bank dump is not used. FIFO36 owns ADDRB:
+// a fabric read pointer plus TXE was the live skip-4.
 //
 // Does not touch DDR3 / MIG / NeoRV32.
 module pvla_capture #(
@@ -270,15 +272,19 @@ module pvla_capture #(
     // Inferred dual-BRAM over-advanced ADDRB on TXE (live skip-4).
     // Independent-bank write-count dump (3eb4c17) → 0 USB samples.
     // 14:31 occupancy-cascade wrapped 00 01 02 03: start dump when
-    // occupancy >= 1024, do not wait on EMPTY to *start*. xfer always
-    // so f1 fills while the sampler runs. TXE only pops.
+    // occupancy >= 1024, do not wait on EMPTY to *start*. 15:48 wrap
+    // prefix then skip-4 tails (57→5c at byte 1656): freeze packer and
+    // f0→f1 xfer while dumping so the dump bank is a frozen 4 KiB.
     wire        full0, empty0, full1, empty1;
     wire [31:0] fifo_mid;
     wire [31:0] tx_data;
     wire        tx_ready;
-    wire        push = packed_valid && !full0;
-    wire        xfer = !empty0 && !full1;
     reg         dumping;
+    (* ASYNC_REG = "TRUE" *) reg [1:0] dump_s;
+    (* ASYNC_REG = "TRUE" *) reg [1:0] empty0_c, full1_c;
+    wire        dump_hold  = dump_s[1];
+    wire        push       = packed_valid && !full0 && !dump_hold;
+    wire        xfer       = !dump_hold && !empty0 && !full1;
     reg [9:0]   wr_n;
     reg [9:0]   beat;
     reg [1:0]   wr_fill_tog;
@@ -287,7 +293,14 @@ module pvla_capture #(
     wire        occ_ge_1024 = (fill_c2[0] != rd_done_tog[0]);
     wire        pop         = dumping && !empty1 && tx_ready;
 
-    assign packed_ready = !full0;
+    assign packed_ready = !full0 && !dump_hold;
+
+    always @(posedge samp_clk) begin
+        if (samp_rst)
+            dump_s <= 2'b00;
+        else
+            dump_s <= {dump_s[0], dumping};
+    end
 
     always @(posedge samp_clk) begin
         if (samp_rst) begin
@@ -330,23 +343,29 @@ module pvla_capture #(
         if (cap_rst) begin
             fill_c1     <= 2'b00;
             fill_c2     <= 2'b00;
+            empty0_c    <= 2'b00;
+            full1_c     <= 2'b00;
             dumping     <= 1'b0;
             beat        <= 10'd0;
             rd_done_tog <= 2'b00;
         end else begin
-            fill_c1 <= wr_fill_tog;
-            fill_c2 <= fill_c1;
+            fill_c1  <= wr_fill_tog;
+            fill_c2  <= fill_c1;
+            empty0_c <= {empty0_c[0], empty0};
+            full1_c  <= {full1_c[0], full1};
             if (!dumping) begin
                 beat <= 10'd0;
                 // Occupancy >= 1024 (CDC of 1024 writes). Do not wait
                 // on EMPTY to start — that was the 14:04 0-byte IN.
-                if (occ_ge_1024)
+                // Hold until f1 is full (or f0 empty) so the dump bank
+                // is a frozen 4 KiB (15:48 skip-4 tails).
+                if (occ_ge_1024 && (empty0_c[1] || full1_c[1]))
                     dumping <= 1'b1;
             end else if (pop) begin
                 if (beat == 10'd1023) begin
-                    dumping      <= 1'b0;
+                    dumping        <= 1'b0;
                     rd_done_tog[0] <= ~rd_done_tog[0];
-                    beat         <= 10'd0;
+                    beat           <= 10'd0;
                 end else
                     beat <= beat + 10'd1;
             end
@@ -366,7 +385,7 @@ module pvla_capture #(
             ovf_r      <= 1'b0;
             ovf_cnt_r  <= 32'd0;
             drop_cnt_r <= 32'd0;
-        end else if (sample_v && !pack_ready) begin
+        end else if (sample_v && !pack_ready && !dump_hold) begin
             ovf_r      <= 1'b1;
             ovf_cnt_r  <= ovf_cnt_r + 32'd1;
             drop_cnt_r <= drop_cnt_r + 32'd1;
