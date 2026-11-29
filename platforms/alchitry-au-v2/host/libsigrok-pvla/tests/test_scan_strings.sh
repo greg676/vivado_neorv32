@@ -50,4 +50,14 @@ if awk '/^static int d3xx_poll\(/,/^static int usb_xfer_index/' "$PROTO_C" | gre
 	echo "FAIL: d3xx_poll must not call pvla_acquisition_stop" >&2
 	exit 1
 fi
+grep -q 'g_idle_add' "$PROTO_C"
+grep -q 'd3xx_idle_close' "$PROTO_C"
+if awk '/^SR_PRIV void pvla_abort_acquisition\(/,/^}/' "$PROTO_C" | grep -q 'AbortPipe('; then
+	echo "FAIL: abort_acquisition must not AbortPipe" >&2
+	exit 1
+fi
+if awk '/^SR_PRIV int pvla_dev_close\(/,/^}/' "$PROTO_C" | grep -q 'd3xx_release'; then
+	echo "FAIL: pvla_dev_close must idle-defer FT_Close, not d3xx_release" >&2
+	exit 1
+fi
 echo "PASS scan strings: PVLA Alchitry Au V2 Ft+ (pvla)"

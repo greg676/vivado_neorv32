@@ -63,6 +63,7 @@ struct pvla_d3xx {
 	int active[PVLA_NFLIGHT];
 	int stream_on;
 	int urb_error;
+	int close_scheduled;
 };
 
 #define PVLA_FT_OK		0
@@ -268,15 +269,37 @@ static int d3xx_any_active(const struct pvla_d3xx *d)
 	return 0;
 }
 
+static void d3xx_drain(struct pvla_d3xx *d)
+{
+	unsigned int i, spins;
+	pvla_dword got;
+	pvla_status st;
+
+	if (!d || !d->handle)
+		return;
+	for (spins = 0; spins < 500 && d3xx_any_active(d); spins++) {
+		for (i = 0; i < PVLA_NFLIGHT; i++) {
+			if (!d->active[i])
+				continue;
+			got = 0;
+			st = d->api.GetOverlappedResult(d->handle, d->ov[i],
+							&got, 0);
+			if (d3xx_status_wait(st))
+				continue;
+			d->active[i] = 0;
+		}
+		if (d3xx_any_active(d))
+			g_usleep(1000);
+	}
+}
+
 static void d3xx_release(struct pvla_d3xx *d)
 {
 	unsigned int i;
 
 	if (!d)
 		return;
-	/* AbortPipe only on a true URB error, never for FT_IO_PENDING. */
-	if (d->handle && d->api.AbortPipe && d->urb_error && d3xx_any_active(d))
-		d->api.AbortPipe(d->handle, PVLA_PIPE_IN);
+	d3xx_drain(d);
 	if (d->stream_on && d->handle && d->api.ClearStreamPipe) {
 		d->api.ClearStreamPipe(d->handle, 0, 1, 0);
 		d->api.ClearStreamPipe(d->handle, 0, 0, PVLA_PIPE_IN);
@@ -292,6 +315,24 @@ static void d3xx_release(struct pvla_d3xx *d)
 	if (d->handle && d->api.Close)
 		d->api.Close(d->handle);
 	d->handle = NULL;
+}
+
+/* After session poll returns. Never AbortPipe/FT_Close from a libusb callback. */
+static gboolean d3xx_idle_close(gpointer data)
+{
+	struct pvla_d3xx *d = data;
+
+	d3xx_release(d);
+	g_free(d);
+	return G_SOURCE_REMOVE;
+}
+
+static void d3xx_schedule_close(struct pvla_d3xx *d)
+{
+	if (!d || d->close_scheduled)
+		return;
+	d->close_scheduled = 1;
+	g_idle_add(d3xx_idle_close, d);
 }
 
 /* Linux D3XX: URB/stream size before FT_Create (FTDI streamer). */
@@ -450,11 +491,11 @@ SR_PRIV int pvla_dev_close(struct sr_dev_inst *sdi)
 	else
 		pvla_abort_acquisition(sdi);
 	if (devc->d3xx) {
-		d3xx_release(devc->d3xx);
-		g_free(devc->d3xx);
+		d3xx_schedule_close(devc->d3xx);
 		devc->d3xx = NULL;
 	}
-	if (usb && usb->devhdl) {
+	/* Skip libusb_close while D3XX still owns the USB context (idle Close). */
+	if (!devc->use_d3xx && usb && usb->devhdl) {
 		libusb_release_interface(usb->devhdl, PVLA_USB_IFACE_DATA);
 		libusb_release_interface(usb->devhdl, PVLA_USB_IFACE_COMM);
 		libusb_close(usb->devhdl);
@@ -715,15 +756,12 @@ static int usb_poll(int fd, int revents, void *cb_data)
 SR_PRIV void pvla_abort_acquisition(const struct sr_dev_inst *sdi)
 {
 	struct dev_context *devc = sdi->priv;
-	struct pvla_d3xx *d;
 	unsigned int i;
 
 	if (!devc)
 		return;
 	devc->acquisition_running = 0;
-	d = devc->d3xx;
-	if (d && d->handle && d->api.AbortPipe && d->urb_error && d3xx_any_active(d))
-		d->api.AbortPipe(d->handle, PVLA_PIPE_IN);
+	/* No AbortPipe/FT_Close here: D3XX owns libusb until idle drain+Close. */
 	for (i = 0; i < PVLA_NFLIGHT; i++) {
 		if (devc->transfers[i] && devc->inflight[i])
 			libusb_cancel_transfer(devc->transfers[i]);
@@ -836,7 +874,8 @@ SR_PRIV int pvla_acquisition_stop(struct sr_dev_inst *sdi)
 			usb_source_remove(sdi->session, drvc->sr_ctx);
 		std_session_send_df_end(sdi);
 	}
-	free_usb_urbs(devc);
+	if (!devc->use_d3xx)
+		free_usb_urbs(devc);
 	devc->stop_pending = 0;
 	return SR_OK;
 }
