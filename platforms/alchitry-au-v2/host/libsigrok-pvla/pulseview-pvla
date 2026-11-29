@@ -1,0 +1,12 @@
+#!/bin/sh
+# PulseView 0.4.2 with the rebuilt libsigrok that contains the pvla driver.
+# Keep the distro pulseview binary. Do not upgrade past 0.4.2.
+set -eu
+PREFIX="${PVLA_SIGROK_PREFIX:-$HOME/.local/pvla-sigrok}"
+if [ ! -e "$PREFIX/lib/libsigrok.so.4" ] && [ ! -e "$PREFIX/lib/libsigrok.so" ]; then
+	echo "pvla libsigrok not found in $PREFIX" >&2
+	echo "Run: $PWD/install-jetson.sh  (from host/libsigrok-pvla)" >&2
+	exit 1
+fi
+export LD_LIBRARY_PATH="$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec pulseview "$@"

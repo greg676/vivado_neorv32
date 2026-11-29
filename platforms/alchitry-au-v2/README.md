@@ -62,6 +62,16 @@ python3 host/ft601-capture/ft601_capture.py --backend d3xx --bytes 16384 --chunk
     --chunk-bytes 262144 --nflight 4
 ```
 
+## PulseView Scan (`pvla` libsigrok driver)
+
+Stock PulseView 0.4.2 / libsigrok 0.5.2 does not know FT601 `0403:601f`. Rebuild libsigrok with `host/libsigrok-pvla` so Connect → Scan lists **PVLA Alchitry Au V2 Ft+ with 8 channels**. Keep PulseView 0.4.2. Do not flash.
+
+```bash
+make -C host/libsigrok-pvla test
+./host/libsigrok-pvla/install-jetson.sh
+./host/libsigrok-pvla/pulseview-pvla
+```
+
 ## PVLA catalog IP (Block Design)
 
 Same PR #18/#19 PHY, packaged as `greg676:user:pvla:1.0`. Add `<repo>/ip` once. Does not instantiate NeoRV32 or MIG.

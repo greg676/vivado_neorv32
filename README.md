@@ -40,6 +40,7 @@ Ft+ stays on top. Bottom is the instrument. **SRAM / RAM bitstream only** — ne
 | [`platforms/alchitry-au-v2/`](platforms/alchitry-au-v2/README.md) | Proven Au PHY + 335 MiB/s capture |
 | [`platforms/alchitry-platinum-v2/`](platforms/alchitry-platinum-v2/README.md) | Pt loopback, sampler, optional MIG7 256 MB buffer |
 | [`host/`](host/) | Canonical Au libusb/D3XX loopback + capture (symlink to the Au platform host) |
+| [`host/libsigrok-pvla/`](host/libsigrok-pvla/) | libsigrok 0.5.2 `pvla` driver — PulseView 0.4.2 Scan lists **PVLA Alchitry Au V2 Ft+** |
 
 ## Where to start
 
