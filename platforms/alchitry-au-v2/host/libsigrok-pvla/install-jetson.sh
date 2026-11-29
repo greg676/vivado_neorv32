@@ -58,9 +58,9 @@ echo "  $HERE/sigrok-cli-pvla -L   # uart i2c spi parallel pvla_counter"
 echo "  $HERE/pulseview-pvla   # LD_LIBRARY_PATH includes ~/ft601-host/d3xx/unpack/linux-arm-v8"
 echo
 echo "PulseView Connect Step 1 (SIGROK_DRIVER_LIST, not --driver):"
-echo "  fx2lafw          # cheap 8-bit 24 MHz stock driver id"
-echo "  saleae-logic16   # 16-ch stock driver id as Connect already prints"
-echo "  pvla             # PVLA Alchitry Au V2 Ft+"
+echo "  fx2lafw                    # cheap 8-bit 24 MHz stock driver id"
+echo "  sipeed-slogic-analyzer     # SLogic16U3 (not in vanilla 0.5.2; not 'slogic')"
+echo "  pvla                       # PVLA Alchitry Au V2 Ft+"
 echo "  device after Scan: PVLA Alchitry Au V2 Ft+ with 8 channels"
 echo
 echo "Packed counter as numbers (stock Add decoder popup, not last-session restore):"

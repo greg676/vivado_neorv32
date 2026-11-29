@@ -13,8 +13,8 @@ pvla_export_driver_list() {
 	if [ -n "${SIGROK_DRIVER_LIST:-}" ]; then
 		return 0
 	fi
-	# 8-bit 24 MHz stock, 16-ch stock, PVLA. Override if Connect prints another id.
-	export SIGROK_DRIVER_LIST="${PVLA_DRIVER_LIST:-fx2lafw,saleae-logic16,pvla}"
+	# 8-bit 24 MHz stock, SLogic16U3, PVLA. 0.5.2 has no slogic id.
+	export SIGROK_DRIVER_LIST="${PVLA_DRIVER_LIST:-fx2lafw,sipeed-slogic-analyzer,pvla}"
 }
 
 pvla_export_decoder_dir() {

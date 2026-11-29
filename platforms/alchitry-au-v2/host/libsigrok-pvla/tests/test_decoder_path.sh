@@ -22,7 +22,11 @@ fi
 grep -q 'pvla-decoder-path.sh' "$WRAP"
 grep -q 'pvla_export_driver_list' "$WRAP"
 grep -q 'SIGROK_DRIVER_LIST' "$ROOT/patches/libsigrok-0.5.2-pvla.patch"
-grep -q 'fx2lafw,saleae-logic16,pvla' "$HELPER"
+grep -q 'fx2lafw,sipeed-slogic-analyzer,pvla' "$HELPER"
+if grep -q 'saleae-logic16' "$HELPER" "$WRAP"; then
+	echo "FAIL: 16-ch is SLogic16U3 (sipeed-slogic-analyzer), not saleae-logic16" >&2
+	exit 1
+fi
 if grep -q -- '--driver' "$WRAP"; then
 	echo "FAIL: PulseView --driver does not shrink Connect; use SIGROK_DRIVER_LIST" >&2
 	exit 1
@@ -54,5 +58,5 @@ test -L "$SIGROKDECODE_DIR/pvla_counter"
 unset SIGROK_DRIVER_LIST
 unset PVLA_DRIVER_LIST
 pvla_export_driver_list
-test "$SIGROK_DRIVER_LIST" = "fx2lafw,saleae-logic16,pvla"
-echo "PASS decoder path + Connect driver ids fx2lafw,saleae-logic16,pvla"
+test "$SIGROK_DRIVER_LIST" = "fx2lafw,sipeed-slogic-analyzer,pvla"
+echo "PASS decoder path + Connect driver ids fx2lafw,sipeed-slogic-analyzer,pvla"

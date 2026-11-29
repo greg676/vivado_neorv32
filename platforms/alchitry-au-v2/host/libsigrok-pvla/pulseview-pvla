@@ -16,7 +16,7 @@ if [ -f "$HERE/pvla-decoder-path.sh" ]; then
 	pvla_export_decoder_dir
 else
 	if [ -z "${SIGROK_DRIVER_LIST:-}" ]; then
-		export SIGROK_DRIVER_LIST="${PVLA_DRIVER_LIST:-fx2lafw,saleae-logic16,pvla}"
+		export SIGROK_DRIVER_LIST="${PVLA_DRIVER_LIST:-fx2lafw,sipeed-slogic-analyzer,pvla}"
 	fi
 	if [ -z "${SIGROKDECODE_DIR:-}" ]; then
 		# Copied wrapper without helper: keep stock UART/I2C/SPI/Parallel.
