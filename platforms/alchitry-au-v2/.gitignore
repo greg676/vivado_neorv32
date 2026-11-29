@@ -9,5 +9,6 @@ __pycache__/
 *.pyc
 *.vvp
 host/libsigrok-pvla/tests/test_unpack
+host/libsigrok-pvla/tests/test_d3xx_conf
 bitstreams/*.bit
 bitstreams/*.ltx

@@ -70,14 +70,14 @@ struct pvla_d3xx {
 #define PVLA_FT_OPEN_BY_INDEX	0x00000010
 
 /*
- * Linux D3XX FT_TRANSFER_CONF (BOOL=int). dwURBBufferSize < 512 → 32 KiB
- * default, which is too small for FT_ReadPipeAsync.
+ * Linux D3XX FT_TRANSFER_CONF: BOOL is bool (1 byte), not Windows int.
+ * sizeof == 40, dwURBBufferSize at pipe+8. The int layout is 56 bytes and
+ * never applies 256 KiB URBs (default 32 KiB) so FT_ReadPipeAsync fails.
  */
 struct pvla_pipe_xfer_conf {
-	int fPipeNotUsed;
-	int fNonThreadSafeTransfer;
+	uint8_t fPipeNotUsed;
+	uint8_t fNonThreadSafeTransfer;
 	uint8_t bURBCount;
-	uint8_t _pad_b;
 	uint16_t wURBBufferCount;
 	uint32_t dwURBBufferSize;
 	uint32_t dwStreamingSize;
@@ -85,11 +85,10 @@ struct pvla_pipe_xfer_conf {
 
 struct pvla_xfer_conf {
 	uint16_t wStructSize;
-	uint16_t _pad_w;
 	struct pvla_pipe_xfer_conf pipe[2];
-	int fStopReadingOnURBUnderrun;
-	int fBitBangMode;
-	int fKeepDeviceSideBufferAfterReopen;
+	uint8_t fStopReadingOnURBUnderrun;
+	uint8_t fBitBangMode;
+	uint8_t fKeepDeviceSideBufferAfterReopen;
 };
 
 static unsigned pvla_d3xx_chunk(unsigned want)
@@ -240,13 +239,27 @@ static int session_list(struct sr_dev_inst *sdi, unsigned char pipe,
 	return SR_OK;
 }
 
+static int d3xx_any_active(const struct pvla_d3xx *d)
+{
+	unsigned int i;
+
+	if (!d)
+		return 0;
+	for (i = 0; i < PVLA_NFLIGHT; i++) {
+		if (d->active[i])
+			return 1;
+	}
+	return 0;
+}
+
 static void d3xx_release(struct pvla_d3xx *d)
 {
 	unsigned int i;
 
 	if (!d)
 		return;
-	if (d->handle && d->api.AbortPipe)
+	/* AbortPipe with no inflight URB races D3XX's libusb thread (SIGABRT). */
+	if (d->handle && d->api.AbortPipe && d3xx_any_active(d))
 		d->api.AbortPipe(d->handle, PVLA_PIPE_IN);
 	if (d->stream_on && d->handle && d->api.ClearStreamPipe) {
 		d->api.ClearStreamPipe(d->handle, 0, 1, 0);
@@ -266,7 +279,7 @@ static void d3xx_release(struct pvla_d3xx *d)
 }
 
 /* Linux D3XX: URB/stream size before FT_Create (FTDI streamer). */
-static void d3xx_set_transfer_params(struct pvla_d3xx_api *api)
+static int d3xx_set_transfer_params(struct pvla_d3xx_api *api)
 {
 	struct pvla_xfer_conf conf;
 	unsigned i;
@@ -279,12 +292,20 @@ static void d3xx_set_transfer_params(struct pvla_d3xx_api *api)
 	conf.pipe[0].wURBBufferCount = 16;
 	conf.pipe[0].dwURBBufferSize = PVLA_D3XX_CHUNK_MAX;
 	conf.pipe[1].fNonThreadSafeTransfer = 1;
-	for (i = 0; i < 4; i++) {
+	sr_info("FT_SetTransferParams before FT_Create, conf %zu bytes, URB %u.",
+		sizeof(conf), PVLA_D3XX_CHUNK_MAX);
+	st = api->SetTransferParams(&conf, 0);
+	if (st != PVLA_FT_OK) {
+		sr_err("FT_SetTransferParams fifo 0 status %u.", (unsigned)st);
+		return SR_ERR;
+	}
+	for (i = 1; i < 4; i++) {
 		st = api->SetTransferParams(&conf, i);
 		if (st != PVLA_FT_OK)
 			sr_warn("FT_SetTransferParams fifo %u status %u.",
 				i, (unsigned)st);
 	}
+	return SR_OK;
 }
 
 static int d3xx_open(struct sr_dev_inst *sdi)
@@ -300,7 +321,10 @@ static int d3xx_open(struct sr_dev_inst *sdi)
 	d = g_malloc0(sizeof(*d));
 	d->api = d3xx_shared;
 	d->chunk_bytes = pvla_d3xx_chunk(PVLA_CHUNK_BYTES);
-	d3xx_set_transfer_params(&d->api);
+	if (d3xx_set_transfer_params(&d->api) != SR_OK) {
+		g_free(d);
+		return SR_ERR;
+	}
 	st = d->api.Create((void *)(uintptr_t)0, PVLA_FT_OPEN_BY_INDEX, &d->handle);
 	if (st != PVLA_FT_OK || !d->handle) {
 		sr_err("FT_Create failed (%u) flags 0x%x.",
@@ -651,7 +675,7 @@ SR_PRIV void pvla_abort_acquisition(const struct sr_dev_inst *sdi)
 		return;
 	devc->acquisition_running = 0;
 	d = devc->d3xx;
-	if (d && d->handle && d->api.AbortPipe)
+	if (d && d->handle && d->api.AbortPipe && d3xx_any_active(d))
 		d->api.AbortPipe(d->handle, PVLA_PIPE_IN);
 	for (i = 0; i < PVLA_NFLIGHT; i++) {
 		if (devc->transfers[i] && devc->inflight[i])
@@ -696,7 +720,8 @@ SR_PRIV int pvla_acquisition_start(const struct sr_dev_inst *sdi)
 		for (i = 0; i < PVLA_NFLIGHT; i++) {
 			if (d3xx_start_async(devc->d3xx, i) != SR_OK) {
 				sr_err("FT_ReadPipeAsync start failed on slot %u.", i);
-				pvla_abort_acquisition(sdi);
+				/* No AbortPipe: D3XX libusb thread SIGABRT usbi_mutex_lock. */
+				devc->acquisition_running = 0;
 				std_session_send_df_end(sdi);
 				return SR_ERR;
 			}

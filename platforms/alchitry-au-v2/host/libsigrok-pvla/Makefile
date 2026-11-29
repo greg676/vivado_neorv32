@@ -9,9 +9,13 @@ all: test
 tests/test_unpack: tests/test_unpack.c
 	$(CC) $(CFLAGS) -o $@ tests/test_unpack.c
 
-test: tests/test_unpack
+tests/test_d3xx_conf: tests/test_d3xx_conf.c
+	$(CC) $(CFLAGS) -o $@ tests/test_d3xx_conf.c
+
+test: tests/test_unpack tests/test_d3xx_conf
 	./tests/test_unpack
+	./tests/test_d3xx_conf
 	sh tests/test_scan_strings.sh
 
 clean:
-	rm -f tests/test_unpack
+	rm -f tests/test_unpack tests/test_d3xx_conf

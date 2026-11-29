@@ -29,4 +29,10 @@ fi
 grep -q 'PVLA_D3XX_CHUNK_MIN' "$PROTO_H"
 grep -q '256u \* 1024u' "$PROTO_H"
 grep -q 'FT_SetTransferParams' "$PROTO_C"
+grep -q 'uint8_t fNonThreadSafeTransfer' "$PROTO_C"
+# Failed ReadPipeAsync must not AbortPipe (D3XX libusb SIGABRT).
+if grep -A6 'FT_ReadPipeAsync start failed' "$PROTO_C" | grep -q 'pvla_abort_acquisition'; then
+	echo "FAIL: D3XX start fail must not call pvla_abort_acquisition" >&2
+	exit 1
+fi
 echo "PASS scan strings: PVLA Alchitry Au V2 Ft+ (pvla)"
