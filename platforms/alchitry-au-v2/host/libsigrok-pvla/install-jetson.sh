@@ -1,23 +1,28 @@
 #!/bin/sh
 # Rebuild libsigrok 0.5.2 with the pvla driver. Keep PulseView 0.4.2.
-# SRAM Au only. Does not flash. Does not rewrite NeoRV32.
+# Runs from this unzip (vendor tarball). Does not flash. Does not rewrite NeoRV32.
 set -eu
 
 HERE=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 PREFIX="${PVLA_SIGROK_PREFIX:-$HOME/.local/pvla-sigrok}"
 BUILD="${PVLA_SIGROK_BUILD:-$HOME/.cache/pvla-libsigrok}"
+BIN="${PVLA_BIN_DIR:-$HOME/.local/bin}"
 VER=0.5.2
 TARBALL="libsigrok-${VER}.tar.gz"
-# Official release (autotools). GitHub tag tarball is the same tree.
+VENDOR="$HERE/vendor/$TARBALL"
 URL="https://sigrok.org/download/source/libsigrok/${TARBALL}"
 GH_URL="https://github.com/sigrokproject/libsigrok/archive/refs/tags/libsigrok-${VER}.tar.gz"
 
 echo "prefix : $PREFIX"
 echo "build  : $BUILD"
-mkdir -p "$BUILD" "$PREFIX"
+echo "here   : $HERE"
+mkdir -p "$BUILD" "$PREFIX" "$BIN"
 
-if [ ! -f "$BUILD/$TARBALL" ]; then
-	echo "download $TARBALL"
+if [ -f "$VENDOR" ]; then
+	echo "using packaged $VENDOR"
+	cp -f "$VENDOR" "$BUILD/$TARBALL"
+elif [ ! -f "$BUILD/$TARBALL" ]; then
+	echo "vendor tarball missing; download $TARBALL"
 	if ! wget -O "$BUILD/$TARBALL" "$URL"; then
 		wget -O "$BUILD/$TARBALL" "$GH_URL"
 	fi
@@ -48,13 +53,16 @@ fi
 make -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
 make install
 
+install -m 755 "$HERE/pulseview-pvla" "$BIN/pulseview-pvla"
+install -m 755 "$HERE/sigrok-cli-pvla" "$BIN/sigrok-cli-pvla"
+
 echo
 echo "Installed libsigrok $VER + pvla to $PREFIX"
+echo "Wrappers: $BIN/pulseview-pvla  $BIN/sigrok-cli-pvla"
 echo
-echo "  export LD_LIBRARY_PATH=$PREFIX/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
-echo "  \$PREFIX/bin/sigrok-cli --list-supported | grep pvla"
-echo "  \$PREFIX/bin/sigrok-cli -d pvla --scan"
-echo "  $HERE/pulseview-pvla   # LD_LIBRARY_PATH includes ~/ft601-host/d3xx/unpack/linux-arm-v8"
+echo "  $BIN/sigrok-cli-pvla --list-supported | grep pvla"
+echo "  $BIN/sigrok-cli-pvla -d pvla --scan"
+echo "  $BIN/pulseview-pvla"
 echo
 echo "PulseView Connect Scan label:"
 echo "  driver : PVLA Alchitry Au V2 Ft+ (pvla)"
@@ -65,3 +73,4 @@ echo "  sudo cp $HERE/udev/60-libsigrok-pvla.rules /etc/udev/rules.d/"
 echo "  sudo udevadm control --reload-rules && sudo udevadm trigger"
 echo
 echo "Do not apt-upgrade pulseview past 0.4.2. Do not flash QSPI."
+echo "D3XX: LD_LIBRARY_PATH + FTD3XX_LIB → ~/ft601-host/d3xx/unpack/linux-arm-v8"

@@ -2,12 +2,11 @@
 
 Vivado IP that samples 1–8 LVCMOS33 probes in the FPGA and streams them to **PulseView** (libsigrok). First PHY is the Alchitry **Ft+** FT601 SuperSpeed FIFO. This is not AMD ILA / Vivado Hardware Manager.
 
-This tree is **PVLA / FT601 only**. NeoRV32, LOOM, and other projects are not in this snapshot. There is **no bitstream in this zip** — build one, then load **SRAM** (never QSPI).
+This tree is **PVLA / FT601 only**. NeoRV32, LOOM, and other projects are not in this snapshot. **Start at [human/README.md](human/README.md)** (Tcl map, bitstream, `pulseview-pvla`, SRAM only, #34 D3XX notes). This unzip **is** the package — one extract; do not unzip another archive first. Build or copy the Au `.bit`, then load **SRAM** (never QSPI).
 
 ## Unzip → Vivado Tcl → SRAM → D3XX (Au)
 
-1. Unzip https://github.com/greg676/vivado_neorv32/archive/refs/tags/pvla.zip  
-   GitHub names the folder `vivado_neorv32-pvla`.
+1. Unzip once (GitHub names the folder `vivado_neorv32-pvla`). Work from that folder.
 2. Open a **Vivado Tcl shell** (`vivado -mode tcl`, or **Tools → Tcl Console** in the GUI).
 3. `cd` into `platforms/alchitry-au-v2` inside that unzip. The script’s `./rtl` paths are relative to that directory. Part is **`xc7a35tftg256-1`** (do not use CSG324; do not load a Pt `xc7a100t` bit onto Au).
 

@@ -5,6 +5,8 @@ Published **V2** pinout from Alchitry `au_ft_plus.xdc`. Does **not** instantiate
 
 Do **not** use `xc7a35ticsg324-1`. Do **not** load a Pt / `xc7a100t` bitstream onto this part.
 
+Human TOC (Tcl map, bitstream, `pulseview-pvla`, SRAM only): [`human/README.md`](../../human/README.md).
+
 ## Unzip → Vivado Tcl (capture)
 
 From the unzip/`pvla` tree, open a **Vivado Tcl shell** and:
