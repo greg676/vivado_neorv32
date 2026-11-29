@@ -2,16 +2,29 @@
 # PulseView 0.4.2 with the rebuilt libsigrok that contains the pvla driver.
 # Keep the distro pulseview binary. Do not upgrade past 0.4.2.
 set -eu
-HERE=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+SRC=$0
+if command -v readlink >/dev/null 2>&1; then
+	SRC=$(readlink -f -- "$0")
+fi
+HERE=$(CDPATH= cd -- "$(dirname "$SRC")" && pwd)
 PREFIX="${PVLA_SIGROK_PREFIX:-$HOME/.local/pvla-sigrok}"
 D3XX_DIR="${D3XX_DIR:-$HOME/ft601-host/d3xx/unpack/linux-arm-v8}"
-# Stock Parallel + stacked PVLA counter (decimal/hex). Additive to system PDs.
-if [ -z "${SIGROKDECODE_DIR:-}" ] && [ -d "$HERE/overlay/decoders" ]; then
-	export SIGROKDECODE_DIR="$HERE/overlay/decoders"
+if [ -f "$HERE/pvla-decoder-path.sh" ]; then
+	# shellcheck source=pvla-decoder-path.sh
+	. "$HERE/pvla-decoder-path.sh"
+	pvla_export_decoder_dir
+elif [ -z "${SIGROKDECODE_DIR:-}" ]; then
+	# Copied wrapper without helper: keep stock UART/I2C/SPI/Parallel.
+	for d in /usr/share/libsigrokdecode/decoders /usr/local/share/libsigrokdecode/decoders; do
+		if [ -d "$d/uart" ] && [ -d "$d/i2c" ] && [ -d "$d/spi" ] && [ -d "$d/parallel" ]; then
+			export SIGROKDECODE_DIR="$d"
+			break
+		fi
+	done
 fi
 if [ ! -e "$PREFIX/lib/libsigrok.so.4" ] && [ ! -e "$PREFIX/lib/libsigrok.so" ]; then
 	echo "pvla libsigrok not found in $PREFIX" >&2
-	echo "Run: $PWD/install-jetson.sh  (from host/libsigrok-pvla)" >&2
+	echo "Run: $HERE/install-jetson.sh  (from host/libsigrok-pvla)" >&2
 	exit 1
 fi
 if [ -d "$D3XX_DIR" ]; then

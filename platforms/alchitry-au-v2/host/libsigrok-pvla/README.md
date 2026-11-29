@@ -19,6 +19,7 @@ make test
 sudo cp udev/60-libsigrok-pvla.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger
 ./pulseview-pvla
+# Decoder list (stock + overlay): ./sigrok-cli-pvla -L
 ```
 
 Connect → Step 1 **PVLA Alchitry Au V2 Ft+ (pvla)** → USB → Scan.
@@ -33,7 +34,7 @@ After Connect → Scan (or after a capture):
 2. Probe names already match: Parallel **D0–D7** auto-assign to channels D0–D7. Leave **CLK** as `-` (sample on any data change).
 3. Zoom the **Items** row: `00`, `01`, `02`, … is the packed counter in hex.
 
-To also show decimal, stack **PVLA counter** on that Parallel row (decimal + `0xNN`). `pulseview-pvla` sets `SIGROKDECODE_DIR` so that stacked decoder is on the list.
+To also show decimal, stack **PVLA counter** on that Parallel row (decimal + `0xNN`). `pulseview-pvla` **prepends** `overlay/decoders` onto the stock libsigrokdecode dir so **UART / I2C / SPI / Parallel** stay listed. Do not set `SIGROKDECODE_DIR` to the overlay alone.
 
 Or restore the session default after Connect:
 

@@ -52,8 +52,9 @@ echo
 echo "Installed libsigrok $VER + pvla to $PREFIX"
 echo
 echo "  export LD_LIBRARY_PATH=$PREFIX/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
-echo "  \$PREFIX/bin/sigrok-cli --list-supported | grep pvla"
-echo "  \$PREFIX/bin/sigrok-cli -d pvla --scan"
+echo "  $HERE/sigrok-cli-pvla --list-supported | grep pvla"
+echo "  $HERE/sigrok-cli-pvla -d pvla --scan"
+echo "  $HERE/sigrok-cli-pvla -L   # uart i2c spi parallel pvla_counter"
 echo "  $HERE/pulseview-pvla   # LD_LIBRARY_PATH includes ~/ft601-host/d3xx/unpack/linux-arm-v8"
 echo
 echo "PulseView Connect Scan label:"
