@@ -1,0 +1,26 @@
+#!/bin/sh
+# PulseView 0.4.2 with the rebuilt libsigrok that contains the pvla driver.
+# Keep the distro pulseview binary. Do not upgrade past 0.4.2.
+# D3XX: ARM SDK lives at ~/ft601-host/d3xx/unpack/linux-arm-v8 (PR #34).
+set -eu
+PREFIX="${PVLA_SIGROK_PREFIX:-$HOME/.local/pvla-sigrok}"
+D3XX_DIR="${D3XX_DIR:-$HOME/ft601-host/d3xx/unpack/linux-arm-v8}"
+PV="${PVLA_PULSEVIEW:-/usr/bin/pulseview}"
+if [ ! -e "$PREFIX/lib/libsigrok.so.4" ] && [ ! -e "$PREFIX/lib/libsigrok.so" ]; then
+	echo "pvla libsigrok not found in $PREFIX" >&2
+	echo "From this unzip: ./host/libsigrok-pvla/install-jetson.sh" >&2
+	exit 1
+fi
+if [ ! -x "$PV" ]; then
+	echo "PulseView not found at $PV (keep distro 0.4.2)." >&2
+	exit 1
+fi
+if [ -d "$D3XX_DIR" ]; then
+	LD_LIBRARY_PATH="$D3XX_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+if [ -z "${FTD3XX_LIB:-}" ] && [ -f "$D3XX_DIR/libftd3xx.so" ]; then
+	export FTD3XX_LIB="$D3XX_DIR/libftd3xx.so"
+fi
+export LD_LIBRARY_PATH="$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export PATH="$HOME/.local/bin:/usr/bin:/bin${PATH:+:$PATH}"
+exec "$PV" "$@"

@@ -1,0 +1,37 @@
+--- a/configure.ac
++++ b/configure.ac
+@@ -301,6 +301,7 @@
+ SR_DRIVER([OpenBench Logic Sniffer], [openbench-logic-sniffer], [serial_comm])
+ SR_DRIVER([PCE PCE-322A], [pce-322a], [serial_comm])
+ SR_DRIVER([Pipistrello-OLS], [pipistrello-ols], [libftdi])
++SR_DRIVER([PVLA Alchitry Au V2 Ft+], [pvla], [libusb])
+ SR_DRIVER([RDTech DPSxxxx/DPHxxxx], [rdtech-dps], [serial_comm])
+ SR_DRIVER([Rigol DS], [rigol-ds])
+ SR_DRIVER([Rohde&Schwarz SME-0x], [rohde-schwarz-sme-0x], [serial_comm])
+--- a/Makefile.am
++++ b/Makefile.am
+@@ -507,6 +507,12 @@
+ 	src/hardware/pipistrello-ols/protocol.c \
+ 	src/hardware/pipistrello-ols/api.c
+ endif
++if HW_PVLA
++src_libdrivers_la_SOURCES += \
++	src/hardware/pvla/protocol.h \
++	src/hardware/pvla/protocol.c \
++	src/hardware/pvla/api.c
++endif
+ if HW_RDTECH_DPS
+ src_libdrivers_la_SOURCES += \
+ 	src/hardware/rdtech-dps/protocol.h \
+--- a/contrib/60-libsigrok.rules
++++ b/contrib/60-libsigrok.rules
+@@ -184,6 +184,9 @@
+ # ftdi-la
+ ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6010", ENV{ID_SIGROK}="1"
+ 
++# PVLA (Alchitry Au V2 Ft+ FT601). Not FT2232 JTAG 0403:6010.
++ATTRS{idVendor}=="0403", ATTRS{idProduct}=="601f", ENV{ID_SIGROK}="1"
++
+ # MIC 98581
+ # MIC 98583
+ # Tondaj SL-814

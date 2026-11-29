@@ -33,6 +33,9 @@ ip/pvla/work/
 *_xil_defaultlib*
 xil_defaultlib/
 
+# Host overlay test binary
+**/libsigrok-pvla/tests/test_unpack
+
 # Build artifacts
 *.bit
 *.bin

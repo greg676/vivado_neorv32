@@ -5,6 +5,8 @@ Published **V2** pinout from Alchitry `au_ft_plus.xdc`. Does **not** instantiate
 
 Do **not** use `xc7a35ticsg324-1`. Do **not** load a Pt / `xc7a100t` bitstream onto this part.
 
+Human TOC (Tcl map, bitstream, `pulseview-pvla`, SRAM only): [`human/README.md`](../../human/README.md).
+
 ## Unzip → Vivado Tcl (capture)
 
 From the unzip/`pvla` tree, open a **Vivado Tcl shell** and:
@@ -78,6 +80,16 @@ python3 host/ft601-capture/ft601_capture.py --backend d3xx --bytes 16384 --chunk
 # Throughput (Jetson overlapped D3XX IN). Report MiB/s vs 381.47 theoretical.
 ./host/ft601-loopback/ft601_loopback_d3xx --packed-counter --bytes 16777216 \
     --chunk-bytes 262144 --nflight 4
+```
+
+## PulseView Scan (`pvla` libsigrok driver)
+
+Stock PulseView 0.4.2 / libsigrok 0.5.2 does not know FT601 `0403:601f`. Rebuild libsigrok with `host/libsigrok-pvla` so Connect → Scan lists **PVLA Alchitry Au V2 Ft+ with 8 channels**. Keep PulseView 0.4.2. Do not flash.
+
+```bash
+make -C host/libsigrok-pvla test
+./host/libsigrok-pvla/install-jetson.sh
+./host/libsigrok-pvla/pulseview-pvla
 ```
 
 ## PVLA catalog IP (Block Design)

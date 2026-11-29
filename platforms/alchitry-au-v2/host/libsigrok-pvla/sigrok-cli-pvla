@@ -1,0 +1,25 @@
+#!/bin/sh
+# Distro sigrok-cli with the rebuilt libsigrok (pvla) and Jetson D3XX path.
+# Same env as pulseview-pvla. Does not flash. Does not rewrite NeoRV32.
+set -eu
+PREFIX="${PVLA_SIGROK_PREFIX:-$HOME/.local/pvla-sigrok}"
+D3XX_DIR="${D3XX_DIR:-$HOME/ft601-host/d3xx/unpack/linux-arm-v8}"
+CLI="${PVLA_SIGROK_CLI:-/usr/bin/sigrok-cli}"
+if [ ! -e "$PREFIX/lib/libsigrok.so.4" ] && [ ! -e "$PREFIX/lib/libsigrok.so" ]; then
+	echo "pvla libsigrok not found in $PREFIX" >&2
+	echo "From this unzip: ./host/libsigrok-pvla/install-jetson.sh" >&2
+	exit 1
+fi
+if [ ! -x "$CLI" ]; then
+	echo "sigrok-cli not found at $CLI" >&2
+	exit 1
+fi
+if [ -d "$D3XX_DIR" ]; then
+	LD_LIBRARY_PATH="$D3XX_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+if [ -z "${FTD3XX_LIB:-}" ] && [ -f "$D3XX_DIR/libftd3xx.so" ]; then
+	export FTD3XX_LIB="$D3XX_DIR/libftd3xx.so"
+fi
+export LD_LIBRARY_PATH="$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export PATH="$HOME/.local/bin:/usr/bin:/bin${PATH:+:$PATH}"
+exec "$CLI" "$@"

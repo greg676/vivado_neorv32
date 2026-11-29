@@ -2,12 +2,11 @@
 
 Vivado IP that samples 1–8 LVCMOS33 probes in the FPGA and streams them to **PulseView** (libsigrok). First PHY is the Alchitry **Ft+** FT601 SuperSpeed FIFO. This is not AMD ILA / Vivado Hardware Manager.
 
-This tree is **PVLA / FT601 only**. NeoRV32, LOOM, and other projects are not in this snapshot. There is **no bitstream in this zip** — build one, then load **SRAM** (never QSPI).
+This tree is **PVLA / FT601 only**. NeoRV32, LOOM, and other projects are not in this snapshot. **Start at [human/README.md](human/README.md)** (Tcl map, bitstream, `pulseview-pvla`, SRAM only, #34 D3XX notes). This unzip **is** the package — one extract; do not unzip another archive first. Build or copy the Au `.bit`, then load **SRAM** (never QSPI).
 
 ## Unzip → Vivado Tcl → SRAM → D3XX (Au)
 
-1. Unzip https://github.com/greg676/vivado_neorv32/archive/refs/tags/pvla.zip  
-   GitHub names the folder `vivado_neorv32-pvla`.
+1. Unzip once (GitHub names the folder `vivado_neorv32-pvla`). Work from that folder.
 2. Open a **Vivado Tcl shell** (`vivado -mode tcl`, or **Tools → Tcl Console** in the GUI).
 3. `cd` into `platforms/alchitry-au-v2` inside that unzip. The script’s `./rtl` paths are relative to that directory. Part is **`xc7a35tftg256-1`** (do not use CSG324; do not load a Pt `xc7a100t` bit onto Au).
 
@@ -81,10 +80,12 @@ Ft+ stays on top. Bottom is the instrument. **SRAM / RAM bitstream only** — ne
 
 | Path | What |
 |---|---|
+| [`human/`](human/README.md) | Enterprise TOC: Tcl, bitstream, `pulseview-pvla`, SRAM only, D3XX wrapper notes |
 | [`ip/pvla/`](https://github.com/greg676/vivado_neorv32/tree/pvla/ip/pvla) | Catalog IP `greg676:user:pvla:1.0` (BD GUI, 1–8 channels, Ft+ XDC scoped to the IP) |
 | [`platforms/alchitry-au-v2/`](https://github.com/greg676/vivado_neorv32/tree/pvla/platforms/alchitry-au-v2) | Proven Au PHY + 335 MiB/s capture |
 | [`platforms/alchitry-platinum-v2/`](https://github.com/greg676/vivado_neorv32/tree/pvla/platforms/alchitry-platinum-v2) | Pt loopback, sampler, optional MIG7 256 MB buffer |
 | [`host/`](https://github.com/greg676/vivado_neorv32/tree/pvla/platforms/alchitry-au-v2/host) | Canonical Au libusb/D3XX loopback + capture (symlink to the Au platform host) |
+| [`host/libsigrok-pvla/`](https://github.com/greg676/vivado_neorv32/tree/pvla/platforms/alchitry-au-v2/host/libsigrok-pvla) | libsigrok 0.5.2 `pvla` driver — PulseView 0.4.2 Scan lists **PVLA Alchitry Au V2 Ft+** |
 
 PVLA in Vivado: **Settings → IP → Repository →** `<unzip>/ip`, drop **PVLA**, 1–8 channels, `C_BOARD=AU_V2`.
 
