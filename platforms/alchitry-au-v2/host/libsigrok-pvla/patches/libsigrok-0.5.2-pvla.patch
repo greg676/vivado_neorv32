@@ -35,3 +35,53 @@
  # MIC 98581
  # MIC 98583
  # Tondaj SL-814
+--- a/src/drivers.c
++++ b/src/drivers.c
+@@ -34,6 +34,29 @@
+ SR_PRIV extern const struct sr_dev_driver *sr_driver_list__start[];
+ SR_PRIV extern const struct sr_dev_driver *sr_driver_list__stop[];
+ 
++/* SIGROK_DRIVER_LIST=id,id,...  Empty / * / all = every built-in driver. */
++static gboolean sr_driver_name_in_list(const char *allow, const char *name)
++{
++	gchar **tok, **p;
++	gboolean ok = FALSE;
++
++	if (!allow || !allow[0] ||
++	    g_strcmp0(allow, "*") == 0 || g_strcmp0(allow, "all") == 0)
++		return TRUE;
++	if (!name)
++		return FALSE;
++	tok = g_strsplit(allow, ",", 0);
++	for (p = tok; p && *p; p++) {
++		g_strstrip(*p);
++		if ((*p)[0] && g_strcmp0(*p, name) == 0) {
++			ok = TRUE;
++			break;
++		}
++	}
++	g_strfreev(tok);
++	return ok;
++}
++
+ /** @private
+  * Initialize the driver list in a fresh libsigrok context.
+  *
+@@ -46,8 +69,15 @@
+ 	array = g_array_new(TRUE, FALSE, sizeof(struct sr_dev_driver *));
+ #ifdef HAVE_DRIVERS
+ 	for (const struct sr_dev_driver **drivers = sr_driver_list__start + 1;
+-	     drivers < sr_driver_list__stop; drivers++)
+-		g_array_append_val(array, *drivers);
++	     drivers < sr_driver_list__stop; drivers++) {
++		struct sr_dev_driver *drv = (struct sr_dev_driver *)*drivers;
++
++		if (!drv)
++			continue;
++		if (!sr_driver_name_in_list(g_getenv("SIGROK_DRIVER_LIST"), drv->name))
++			continue;
++		g_array_append_val(array, drv);
++	}
+ #endif
+ 	ctx->driver_list = (struct sr_dev_driver **)array->data;
+ 	g_array_free(array, FALSE);

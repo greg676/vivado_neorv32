@@ -5,6 +5,17 @@
 #
 # Requires: HERE (install tree). Optional: PVLA_SYS_DECODERS (test override).
 # No-op if SIGROKDECODE_DIR is already set.
+#
+# Connect Step 1 driver ids (the parenthetical names), not USB chip names.
+# PulseView --driver only auto-scans one device and still lists every driver.
+
+pvla_export_driver_list() {
+	if [ -n "${SIGROK_DRIVER_LIST:-}" ]; then
+		return 0
+	fi
+	# 8-bit 24 MHz stock, 16-ch stock, PVLA. Override if Connect prints another id.
+	export SIGROK_DRIVER_LIST="${PVLA_DRIVER_LIST:-fx2lafw,saleae-logic16,pvla}"
+}
 
 pvla_export_decoder_dir() {
 	overlay="${HERE}/overlay/decoders"

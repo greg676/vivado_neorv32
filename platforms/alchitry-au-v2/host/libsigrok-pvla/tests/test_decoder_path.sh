@@ -20,6 +20,13 @@ if grep -E '(^|[[:space:]])-s[[:space:]]|pvla-parallel\.pvs' "$WRAP" | grep -v '
 	exit 1
 fi
 grep -q 'pvla-decoder-path.sh' "$WRAP"
+grep -q 'pvla_export_driver_list' "$WRAP"
+grep -q 'SIGROK_DRIVER_LIST' "$ROOT/patches/libsigrok-0.5.2-pvla.patch"
+grep -q 'fx2lafw,saleae-logic16,pvla' "$HELPER"
+if grep -q -- '--driver' "$WRAP"; then
+	echo "FAIL: PulseView --driver does not shrink Connect; use SIGROK_DRIVER_LIST" >&2
+	exit 1
+fi
 grep -q '/usr/share/libsigrokdecode/decoders' "$HELPER"
 grep -q 'uart' "$HELPER"
 grep -q 'i2c' "$HELPER"
@@ -44,4 +51,8 @@ test -L "$SIGROKDECODE_DIR/i2c"
 test -L "$SIGROKDECODE_DIR/spi"
 test -L "$SIGROKDECODE_DIR/parallel"
 test -L "$SIGROKDECODE_DIR/pvla_counter"
-echo "PASS decoder path: overlay prepended, stock UART/I2C/SPI/Parallel kept"
+unset SIGROK_DRIVER_LIST
+unset PVLA_DRIVER_LIST
+pvla_export_driver_list
+test "$SIGROK_DRIVER_LIST" = "fx2lafw,saleae-logic16,pvla"
+echo "PASS decoder path + Connect driver ids fx2lafw,saleae-logic16,pvla"

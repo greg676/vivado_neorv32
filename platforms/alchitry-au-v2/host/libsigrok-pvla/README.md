@@ -22,7 +22,7 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 # Decoder list (stock + overlay): ./sigrok-cli-pvla -L
 ```
 
-Connect → Step 1 **PVLA Alchitry Au V2 Ft+ (pvla)** → USB → Scan.
+Connect Step 1 lists only three **driver ids** (not chip names): **`fx2lafw`** (cheap 8-bit 24 MHz stock), **`saleae-logic16`** (16-ch stock, the id Connect already prints), **`pvla`**. That is `SIGROK_DRIVER_LIST` on the rebuilt libsigrok (PulseView `--driver` cannot shrink the dropdown). Override `SIGROK_DRIVER_LIST` if the 16-ch row is a different id. Then USB → Scan.
 
 ## Show the packed counter as numbers (Parallel, not UART)
 
