@@ -17,7 +17,8 @@
 module pvla #(
     parameter integer C_NUM_CH          = 8,
     parameter integer C_SAMPLE_MHZ      = 200,
-    parameter integer C_PRETRIG_SAMPLES = 4096,
+    parameter integer C_PRETRIG_BRAM    = 16,
+    parameter integer C_PRETRIG_SAMPLES = 65536,
     parameter integer C_DEFAULT_POST    = 2048,
     parameter integer C_PHY             = 0,
     parameter integer C_BOARD           = 0,
@@ -182,6 +183,7 @@ module pvla #(
         .C_HAS_AXI         (C_HAS_AXI),
         .C_NUM_CH          (C_NUM_CH),
         .C_SAMPLE_MHZ      (C_SAMPLE_MHZ),
+        .C_PRETRIG_BRAM    (C_PRETRIG_BRAM),
         .C_PRETRIG_SAMPLES (C_PRETRIG_SAMPLES),
         .C_DEFAULT_POST    (C_DEFAULT_POST),
         .C_DEFAULT_SOURCE  (C_DEFAULT_SOURCE[1:0])

@@ -10,8 +10,8 @@ proc init_gui { IPINST } {
   set_property tooltip {Resizes probe_i. Unused channels pad to 0.} ${C_NUM_CH}
   set C_SAMPLE_MHZ [ipgui::add_param $IPINST -name "C_SAMPLE_MHZ" -parent ${Capture}]
   set_property tooltip {200 MS/s first cut (DDR @ 100 MHz). 100 = SDR. 400 later.} ${C_SAMPLE_MHZ}
-  set C_PRETRIG_SAMPLES [ipgui::add_param $IPINST -name "C_PRETRIG_SAMPLES" -parent ${Capture}]
-  set_property tooltip {Power of two. Not DDR3. Live dumps in 4 KiB PHY bursts.} ${C_PRETRIG_SAMPLES}
+  set C_PRETRIG_BRAM [ipgui::add_param $IPINST -name "C_PRETRIG_BRAM" -parent ${Capture}]
+  set_property tooltip {Circular lock buffer. Slider 4–40 RAMB36, default 16 (64 KiB, ~328 µs at 50 Mword/s). Ping-pong stays 2 blocks / 4 KiB WR. Au has 50. Not DDR3.} ${C_PRETRIG_BRAM}
   ipgui::add_param $IPINST -name "C_DEFAULT_POST" -parent ${Capture}
   set C_DEFAULT_SOURCE [ipgui::add_param $IPINST -name "C_DEFAULT_SOURCE" -parent ${Capture}]
   set_property tooltip {Counter / walking-one / live probes} ${C_DEFAULT_SOURCE}
@@ -97,8 +97,21 @@ proc validate_PARAM_VALUE.C_PHY { PARAM_VALUE.C_PHY } {
 	return true
 }
 
-proc update_PARAM_VALUE.C_PRETRIG_SAMPLES { PARAM_VALUE.C_PRETRIG_SAMPLES } {
-	# Procedure called to update C_PRETRIG_SAMPLES when any of the dependent parameters in the arguments change
+proc update_PARAM_VALUE.C_PRETRIG_BRAM { PARAM_VALUE.C_PRETRIG_BRAM } {
+	# Procedure called to update C_PRETRIG_BRAM when any of the dependent parameters in the arguments change
+}
+
+proc validate_PARAM_VALUE.C_PRETRIG_BRAM { PARAM_VALUE.C_PRETRIG_BRAM } {
+	set v [get_property value ${PARAM_VALUE.C_PRETRIG_BRAM}]
+	if {$v < 4 || $v > 40} {
+		return false
+	}
+	return true
+}
+
+proc update_PARAM_VALUE.C_PRETRIG_SAMPLES { PARAM_VALUE.C_PRETRIG_SAMPLES PARAM_VALUE.C_PRETRIG_BRAM } {
+	set bram [get_property value ${PARAM_VALUE.C_PRETRIG_BRAM}]
+	set_property value [expr {$bram * 1024 * 4}] ${PARAM_VALUE.C_PRETRIG_SAMPLES}
 }
 
 proc validate_PARAM_VALUE.C_PRETRIG_SAMPLES { PARAM_VALUE.C_PRETRIG_SAMPLES } {
@@ -142,6 +155,10 @@ proc update_MODELPARAM_VALUE.C_NUM_CH { MODELPARAM_VALUE.C_NUM_CH PARAM_VALUE.C_
 proc update_MODELPARAM_VALUE.C_SAMPLE_MHZ { MODELPARAM_VALUE.C_SAMPLE_MHZ PARAM_VALUE.C_SAMPLE_MHZ } {
 	# Procedure called to set VHDL generic/Verilog parameter value(s) based on TCL parameter value
 	set_property value [get_property value ${PARAM_VALUE.C_SAMPLE_MHZ}] ${MODELPARAM_VALUE.C_SAMPLE_MHZ}
+}
+
+proc update_MODELPARAM_VALUE.C_PRETRIG_BRAM { MODELPARAM_VALUE.C_PRETRIG_BRAM PARAM_VALUE.C_PRETRIG_BRAM } {
+	set_property value [get_property value ${PARAM_VALUE.C_PRETRIG_BRAM}] ${MODELPARAM_VALUE.C_PRETRIG_BRAM}
 }
 
 proc update_MODELPARAM_VALUE.C_PRETRIG_SAMPLES { MODELPARAM_VALUE.C_PRETRIG_SAMPLES PARAM_VALUE.C_PRETRIG_SAMPLES } {

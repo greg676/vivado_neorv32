@@ -15,6 +15,18 @@ GUI IP on the proven snapshot looked good (Vivado 2025.2 catalog load clean, IP 
 
 Catalog IP (BD GUI, 1–8 ch): add `<unzip>/ip`, drop **PVLA**, `C_BOARD=AU_V2`.
 
+### Pre-trigger RAMB36 (`C_PRETRIG_BRAM`)
+
+Vivado Customize IP slider and PulseView **Buffer size** are the same count. Not the USB 4 KiB burst.
+
+| | |
+|---|---|
+| Slider | **4–40** RAMB36 |
+| Default | **16** (64 KiB, ~328 µs lookback at 50 Mword/s) |
+| Ping-pong | **Always 2** RAMB36 / 4 KiB WR — not this slider |
+| Au budget | 50 RAMB36 (DS180). 16 + 2 = 18 (36%) |
+| PulseView | Connect device options → **Buffer size** = RAMB36 count |
+
 ## Clone (this snapshot, not `main`)
 
 ```bash

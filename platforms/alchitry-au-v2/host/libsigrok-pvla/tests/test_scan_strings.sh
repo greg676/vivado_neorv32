@@ -19,6 +19,10 @@ if grep -q '0x6010' "$PROTO_H"; then
 fi
 grep -q '"D0"' "$API"
 grep -q 'SR_CONF_LOGIC_ANALYZER' "$API"
+grep -q 'SR_CONF_BUFFERSIZE' "$API"
+grep -q 'PVLA_PRETRIG_BRAM_DEFAULT	16' "$PROTO_H"
+grep -q 'PVLA_PRETRIG_BRAM_MIN		4' "$PROTO_H"
+grep -q 'PVLA_PRETRIG_BRAM_MAX		40' "$PROTO_H"
 grep -q '4096' "$PROTO_H"
 # FT_OPEN_BY_INDEX is 0x10; 1 is OPEN_BY_SERIAL_NUMBER.
 grep -q '0x00000010' "$PROTO_C"

@@ -83,7 +83,7 @@ def check_xdc_map(xdc: Path, data_0_13: list[str], common: dict[str, str]) -> No
 
 
 def main() -> int:
-    hdl = ["hdl/pvla.v", "hdl/pvla_capture.v", "hdl/pvla_axi_lite.v"]
+    hdl = ["hdl/pvla.v", "hdl/pvla_capture.v", "hdl/pvla_pretrig_bram.v", "hdl/pvla_axi_lite.v"]
     xdc = [
         "xdc/ftplus_ft601_pt_alpha.xdc",
         "xdc/ftplus_ft601_pt_v2.xdc",
@@ -119,7 +119,7 @@ def main() -> int:
 
     top = (IP / "hdl" / "pvla.v").read_text()
     for param in (
-        "C_NUM_CH", "C_SAMPLE_MHZ", "C_PRETRIG_SAMPLES", "C_PHY",
+        "C_NUM_CH", "C_SAMPLE_MHZ", "C_PRETRIG_BRAM", "C_PRETRIG_SAMPLES", "C_PHY",
         "C_BOARD", "C_HAS_AXI", "C_INCLUDE_BR_XDC",
     ):
         if f"parameter integer {param}" not in top:
@@ -147,6 +147,26 @@ def main() -> int:
         err("pvla_capture.v must set TX_BURST_WORDS (4 KiB bursts)")
     if "la_pingpong_bram" not in cap:
         err("pvla_capture.v must use la_pingpong_bram (dual 4 KiB banks)")
+    if "pvla_pretrig_bram" not in cap:
+        err("pvla_capture.v must instantiate pvla_pretrig_bram (C_PRETRIG_BRAM circular)")
+    if ".WORDS (BURST)" not in cap and ".WORDS(BURST)" not in cap:
+        err("ping-pong must stay WORDS=BURST (1024 / 4 KiB), not C_PRETRIG_BRAM")
+    pre = (IP / "hdl" / "pvla_pretrig_bram.v").read_text()
+    if "C_PRETRIG_BRAM * 1024" not in pre:
+        err("pvla_pretrig_bram.v depth must be C_PRETRIG_BRAM * 1024 words")
+    if "ram_style" not in pre:
+        err("pvla_pretrig_bram.v must request block RAM")
+    xml_pre = (IP / "component.xml").read_text()
+    if "C_PRETRIG_BRAM" not in xml_pre:
+        err("component.xml missing C_PRETRIG_BRAM")
+    if 'spirit:minimum="4"' not in xml_pre or 'spirit:maximum="40"' not in xml_pre:
+        err("component.xml C_PRETRIG_BRAM must be range 4–40")
+    m = re.search(
+        r'PARAM_VALUE\.C_PRETRIG_BRAM[^>]*>16</spirit:value>',
+        xml_pre,
+    )
+    if not m:
+        err("component.xml C_PRETRIG_BRAM default must be 16")
     if "enable (tx_ready)" in cap or "advance on tx_ready" in cap:
         err("pvla_capture.v pattern must not stall on PHY tx_ready / TXE")
     if "ft601_fwft_fifo" in cap:
@@ -168,12 +188,13 @@ def main() -> int:
 
     xml = (IP / "component.xml").read_text()
     for token in (
-        "greg676", "pvla", "C_NUM_CH", "probe_i",
+        "greg676", "pvla", "C_NUM_CH", "C_PRETRIG_BRAM", "probe_i",
+        "hdl/pvla_pretrig_bram.v",
         "ftplus_ft601_pt_alpha.xdc", "ftplus_ft601_pt_v2.xdc",
         "ftplus_ft601_au_v2.xdc",
         "xgui/pvla_v1_0.tcl", "SCOPED_TO_REF",
-        "alchitry-au-v2/rtl/ft601/ft601_sync_fifo.v",
-        "alchitry-au-v2/rtl/la/la_pingpong_bram.v",
+        "src/ft601_sync_fifo.v",
+        "src/la_pingpong_bram.v",
     ):
         if token not in xml:
             err(f"component.xml missing {token!r}")
@@ -183,9 +204,11 @@ def main() -> int:
         err("component.xml still references the old platinum echo PHY")
 
     gui = (IP / "xgui" / "pvla_v1_0.tcl").read_text()
-    for token in ("C_NUM_CH", "C_PHY", "C_BOARD", "init_gui"):
+    for token in ("C_NUM_CH", "C_PHY", "C_BOARD", "C_PRETRIG_BRAM", "init_gui"):
         if token not in gui:
             err(f"xgui missing {token}")
+    if "v < 4 || $v > 40" not in gui:
+        err("xgui must validate C_PRETRIG_BRAM 4–40")
 
     pkg = (IP / "pvla_vivado_ip.tcl").read_text()
     if "ipx::package_project" not in pkg:
@@ -196,6 +219,8 @@ def main() -> int:
         err("packager must reference Au PHY RTL")
     if "AU_V2" not in pkg:
         err("packager GUI must offer AU_V2 board pinout")
+    if "C_PRETRIG_BRAM" not in pkg or "4 40" not in pkg:
+        err("packager must define C_PRETRIG_BRAM range 4 40")
 
     for example_path in (
         PLAT / "tcl" / "pvla_bd_example.tcl",

@@ -24,7 +24,8 @@ Probe ports stay on the canvas for you to wire. Optional **Include Br Bank A pro
 |---|---|---|
 | `C_NUM_CH` | 8 | `probe_i[C_NUM_CH-1:0]` |
 | `C_SAMPLE_MHZ` | 200 | 100 SDR or 200 DDR @ 100 MHz `ft_clk` |
-| `C_PRETRIG_SAMPLES` | 4096 | BRAM depth, power of two. Not DDR3. Live dumps 4 KiB PHY bursts. |
+| `C_PRETRIG_BRAM` | **16** | Circular lock buffer, **4–40 RAMB36** (slider). Default 16 = 64 KiB / ~328 µs at 50 Mword/s. Ping-pong stays **2** blocks / 4 KiB WR. Au has 50. Not DDR3. |
+| `C_PRETRIG_SAMPLES` | 65536 | Derived: `C_PRETRIG_BRAM × 1024 × 4` (packed 8-bit samples). Hidden from the GUI. |
 | `C_DEFAULT_POST` | 2048 | Post-trigger samples |
 | `C_DEFAULT_SOURCE` | Live | Counter / walking-one / live |
 | `C_PHY` | FT601 | STREAM exposes `m_axis_*` |
@@ -32,7 +33,7 @@ Probe ports stay on the canvas for you to wire. Optional **Include Br Bank A pro
 | `C_HAS_AXI` | Enabled | AXI4-Lite arm/trigger/status |
 | `C_INCLUDE_BR_XDC` | No | Optional Br Bank A `probe_i` pins (Pt) |
 
-Counter / walking-one / live all fill two 4 KiB BRAM banks (`la_pingpong_bram`) so the sampler never stalls on TXE. PHY still sees only full 4 KiB write bursts. Pack is four 8-bit samples little-endian per 32-bit word.
+Counter / walking-one / live fill two 4 KiB BRAM banks (`la_pingpong_bram`, **always 2 RAMB36**) so the sampler never stalls on TXE. PHY still sees only full 4 KiB write bursts. A separate circular `pvla_pretrig_bram` uses `C_PRETRIG_BRAM` RAMB36 (default 16). Pack is four 8-bit samples little-endian per 32-bit word.
 
 ## Ports
 
@@ -67,6 +68,7 @@ Counter / walking-one / live all fill two 4 KiB BRAM banks (`la_pingpong_bram`) 
 |---|---|
 | `hdl/pvla.v` | IP top |
 | `hdl/pvla_capture.v` | Packer + dual 4 KiB BRAM ping-pong + PHY mux |
+| `hdl/pvla_pretrig_bram.v` | Circular lock buffer (`C_PRETRIG_BRAM` × 1024×32) |
 | `../platforms/alchitry-au-v2/rtl/la/la_pingpong_bram.v` | Two 1024×32 banks in front of the PHY |
 | `hdl/pvla_axi_lite.v` | AXI4-Lite |
 | `xdc/ftplus_ft601_pt_alpha.xdc` | First-batch Ft+ pins |
