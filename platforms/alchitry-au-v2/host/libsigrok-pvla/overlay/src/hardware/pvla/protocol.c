@@ -336,8 +336,11 @@ static void check_limit(const struct sr_dev_inst *sdi)
 {
 	struct dev_context *devc = sdi->priv;
 
+	/* Never stop here: pvla_acquisition_stop → libusb_cancel_transfer
+	 * from usb_transfer_cb SIGABRT usbi_mutex_lock. usb_poll / d3xx_poll
+	 * stop after the callback returns. */
 	if (devc->limit_samples && devc->samples_sent >= devc->limit_samples)
-		pvla_acquisition_stop((struct sr_dev_inst *)sdi);
+		devc->stop_pending = 1;
 }
 
 static int d3xx_start_async(struct pvla_d3xx *d, unsigned slot)
@@ -382,27 +385,41 @@ static int d3xx_poll(int fd, int revents, void *cb_data)
 		if (st == PVLA_FT_OK && got) {
 			send_logic(sdi, d->urb[i], got);
 			check_limit(sdi);
-			if (!devc->acquisition_running)
-				return TRUE;
 		}
+		if (devc->stop_pending)
+			continue;
 		if (devc->acquisition_running && d3xx_start_async(d, i) != SR_OK) {
 			sr_err("FT_ReadPipeAsync re-queue failed.");
-			pvla_acquisition_stop((struct sr_dev_inst *)sdi);
-			return TRUE;
+			devc->stop_pending = 1;
 		}
 	}
+	if (devc->stop_pending)
+		pvla_acquisition_stop((struct sr_dev_inst *)sdi);
 	return TRUE;
+}
+
+static int usb_xfer_index(struct dev_context *devc, struct libusb_transfer *xfer)
+{
+	unsigned int i;
+
+	for (i = 0; i < PVLA_NFLIGHT; i++) {
+		if (devc->transfers[i] == xfer)
+			return (int)i;
+	}
+	return -1;
 }
 
 static void LIBUSB_CALL usb_transfer_cb(struct libusb_transfer *xfer)
 {
 	struct sr_dev_inst *sdi = xfer->user_data;
 	struct dev_context *devc;
-	int rc;
+	int idx, rc;
 
 	if (!sdi)
 		return;
 	devc = sdi->priv;
+	idx = usb_xfer_index(devc, xfer);
+
 	if (xfer->status == LIBUSB_TRANSFER_COMPLETED && xfer->actual_length > 0) {
 		send_logic(sdi, xfer->buffer, (size_t)xfer->actual_length);
 		check_limit(sdi);
@@ -411,17 +428,31 @@ static void LIBUSB_CALL usb_transfer_cb(struct libusb_transfer *xfer)
 		sr_dbg("IN URB status %s.", libusb_error_name(xfer->status));
 	}
 
-	if (!devc->acquisition_running)
+	/* No pvla_acquisition_stop / session_list / cancel here: this
+	 * runs under libusb_handle_events (usbi_mutex_lock SIGABRT). */
+	if (xfer->status == LIBUSB_TRANSFER_CANCELLED)
 		return;
-	if (session_list(sdi, PVLA_PIPE_IN, PVLA_CHUNK_BYTES) != SR_OK) {
-		pvla_acquisition_stop(sdi);
+	if (!devc->acquisition_running || devc->stop_pending)
+		return;
+
+	if (xfer->status == LIBUSB_TRANSFER_TIMED_OUT) {
+		/* Session still armed; resubmit the same IN. */
+		rc = libusb_submit_transfer(xfer);
+		if (rc != 0) {
+			sr_err("re-submit IN after timeout: %s.",
+			       libusb_error_name(rc));
+			devc->stop_pending = 1;
+		}
 		return;
 	}
-	rc = libusb_submit_transfer(xfer);
-	if (rc != 0) {
-		sr_err("re-submit IN: %s.", libusb_error_name(rc));
-		pvla_acquisition_stop(sdi);
+
+	if (xfer->status == LIBUSB_TRANSFER_COMPLETED) {
+		if (idx >= 0)
+			devc->need_session[idx] = 1;
+		return;
 	}
+
+	devc->stop_pending = 1;
 }
 
 static int usb_poll(int fd, int revents, void *cb_data)
@@ -429,10 +460,39 @@ static int usb_poll(int fd, int revents, void *cb_data)
 	struct timeval tv = { 0, 0 };
 	const struct sr_dev_inst *sdi = cb_data;
 	struct drv_context *drvc = sdi->driver->context;
+	struct dev_context *devc = sdi->priv;
+	unsigned int i;
+	int rc;
 
 	(void)fd;
 	(void)revents;
 	libusb_handle_events_timeout(drvc->sr_ctx->libusb_ctx, &tv);
+
+	if (devc->stop_pending) {
+		pvla_acquisition_stop((struct sr_dev_inst *)sdi);
+		return TRUE;
+	}
+	if (!devc->acquisition_running)
+		return TRUE;
+
+	for (i = 0; i < PVLA_NFLIGHT; i++) {
+		if (!devc->need_session[i] || !devc->transfers[i])
+			continue;
+		if (session_list((struct sr_dev_inst *)sdi, PVLA_PIPE_IN,
+				 PVLA_CHUNK_BYTES) != SR_OK) {
+			devc->stop_pending = 1;
+			break;
+		}
+		devc->need_session[i] = 0;
+		rc = libusb_submit_transfer(devc->transfers[i]);
+		if (rc != 0) {
+			sr_err("re-submit IN: %s.", libusb_error_name(rc));
+			devc->stop_pending = 1;
+			break;
+		}
+	}
+	if (devc->stop_pending)
+		pvla_acquisition_stop((struct sr_dev_inst *)sdi);
 	return TRUE;
 }
 
@@ -445,6 +505,7 @@ SR_PRIV void pvla_abort_acquisition(const struct sr_dev_inst *sdi)
 	if (!devc)
 		return;
 	devc->acquisition_running = 0;
+	devc->stop_pending = 0;
 	d = devc->d3xx;
 	if (d && d->handle && d->api.AbortPipe)
 		d->api.AbortPipe(d->handle, PVLA_PIPE_IN);
@@ -479,6 +540,8 @@ SR_PRIV int pvla_acquisition_start(const struct sr_dev_inst *sdi)
 
 	devc->samples_sent = 0;
 	devc->acquisition_running = 1;
+	devc->stop_pending = 0;
+	memset(devc->need_session, 0, sizeof(devc->need_session));
 	std_session_send_df_header(sdi);
 
 	if (devc->use_d3xx && devc->d3xx) {
