@@ -62,10 +62,19 @@ struct pvla_d3xx {
 	int ov_inited[PVLA_NFLIGHT];
 	int active[PVLA_NFLIGHT];
 	int stream_on;
+	int urb_error;
 };
 
 #define PVLA_FT_OK		0
-#define PVLA_FT_IO_PENDING	32
+/* linux-arm-v8 enum (Windows D2XX numeric is 32). Status 24 is in-flight. */
+#define PVLA_FT_IO_PENDING	24
+#define PVLA_FT_IO_PENDING_WIN	32
+
+static int d3xx_status_pending(pvla_status st)
+{
+	return st == PVLA_FT_IO_PENDING || st == PVLA_FT_IO_PENDING_WIN;
+}
+
 /* FT_OPEN_BY_SERIAL_NUMBER is 1; INDEX is 0x10. */
 #define PVLA_FT_OPEN_BY_INDEX	0x00000010
 
@@ -261,8 +270,8 @@ static void d3xx_release(struct pvla_d3xx *d)
 
 	if (!d)
 		return;
-	/* AbortPipe with no inflight URB races D3XX's libusb thread (SIGABRT). */
-	if (d->handle && d->api.AbortPipe && d3xx_any_active(d))
+	/* AbortPipe only on a true URB error, never for FT_IO_PENDING. */
+	if (d->handle && d->api.AbortPipe && d->urb_error && d3xx_any_active(d))
 		d->api.AbortPipe(d->handle, PVLA_PIPE_IN);
 	if (d->stream_on && d->handle && d->api.ClearStreamPipe) {
 		d->api.ClearStreamPipe(d->handle, 0, 1, 0);
@@ -468,7 +477,8 @@ static int d3xx_start_async(struct pvla_d3xx *d, unsigned slot)
 
 	st = d->api.ReadPipeAsync(d->handle, PVLA_FIFO_CH0, d->urb[slot],
 				  d->chunk_bytes, &dummy, d->ov[slot]);
-	if (st != PVLA_FT_OK && st != PVLA_FT_IO_PENDING) {
+	if (st != PVLA_FT_OK && !d3xx_status_pending(st)) {
+		d->urb_error = 1;
 		sr_err("FT_ReadPipeAsync slot %u status %u (chunk %u).",
 		       slot, (unsigned)st, d->chunk_bytes);
 		return SR_ERR;
@@ -500,12 +510,18 @@ static int d3xx_poll(int fd, int revents, void *cb_data)
 			continue;
 		got = 0;
 		st = d->api.GetOverlappedResult(d->handle, d->ov[i], &got, 0);
-		if (st == PVLA_FT_IO_PENDING)
+		if (d3xx_status_pending(st))
 			continue;
 		d->active[i] = 0;
 		if (st == PVLA_FT_OK && got) {
 			send_logic(sdi, d->urb[i], got);
 			check_limit(sdi);
+		} else if (st != PVLA_FT_OK) {
+			d->urb_error = 1;
+			sr_err("FT_GetOverlappedResult slot %u status %u.",
+			       i, (unsigned)st);
+			devc->stop_pending = 1;
+			continue;
 		}
 		if (devc->stop_pending)
 			continue;
@@ -678,7 +694,7 @@ SR_PRIV void pvla_abort_acquisition(const struct sr_dev_inst *sdi)
 		return;
 	devc->acquisition_running = 0;
 	d = devc->d3xx;
-	if (d && d->handle && d->api.AbortPipe && d3xx_any_active(d))
+	if (d && d->handle && d->api.AbortPipe && d->urb_error && d3xx_any_active(d))
 		d->api.AbortPipe(d->handle, PVLA_PIPE_IN);
 	for (i = 0; i < PVLA_NFLIGHT; i++) {
 		if (devc->transfers[i] && devc->inflight[i])
