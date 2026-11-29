@@ -8,9 +8,9 @@
 // C_PHY=1 STREAM — 32-bit AXI-Stream master
 //
 // One sample per samp_clk/C_SAMPLE_DIV. N samples fill one 32-bit USB word.
-// Packed words land in two independent FIFO36E1 banks (4 KiB each).
-// Fill A to 1024, dump A with WR held while filling B. FT601 245
-// commits USB IN on 4 KiB. Do not cascade f0→f1 then wait on FULL.
+// Packed words land in cascaded FIFO36E1 FWFT banks (8 KiB).
+// Dump starts at occupancy >= 1024 (14:31 live wrap). FT601 245
+// commits USB IN on 4 KiB. Independent-bank dump is not used.
 // FIFO36 owns ADDRB: a fabric read pointer plus TXE was the live skip-4.
 //
 // Does not touch DDR3 / MIG / NeoRV32.
@@ -266,77 +266,63 @@ module pvla_capture #(
         endcase
     end
 
-    // ── 4 KiB ping-pong: two independent FIFO36 banks ────────────
+    // ── 4 KiB ping-pong: cascaded FIFO36, dump at occ >= 1024 ──
     // Inferred dual-BRAM over-advanced ADDRB on TXE (live skip-4).
-    // Cascaded f0→f1 plus dump-after-1024 (dump_q && FULL) hung live:
-    // 0 samples, ReadPipeAsync pending. Each bank is 1024x32. Fill A
-    // (write count, not FULL/TXE), dump A at 1/ft_clk while filling B.
-    // TXE only pops the dump bank.
+    // Independent-bank write-count dump (3eb4c17) → 0 USB samples.
+    // 14:31 occupancy-cascade wrapped 00 01 02 03: start dump when
+    // occupancy >= 1024, do not wait on EMPTY to *start*. xfer always
+    // so f1 fills while the sampler runs. TXE only pops.
     wire        full0, empty0, full1, empty1;
-    wire [31:0] dout0, dout1;
+    wire [31:0] fifo_mid;
     wire [31:0] tx_data;
     wire        tx_ready;
+    wire        push = packed_valid && !full0;
+    wire        xfer = !empty0 && !full1;
+    reg         dumping;
     reg [9:0]   wr_n;
     reg [9:0]   beat;
-    reg         wr_bank;
-    reg         rd_bank;
     reg [1:0]   wr_fill_tog;
     reg [1:0]   rd_done_tog;
     (* ASYNC_REG = "TRUE" *) reg [1:0] fill_c1, fill_c2;
-    (* ASYNC_REG = "TRUE" *) reg [1:0] done_c1, done_c2;
+    wire        occ_ge_1024 = (fill_c2[0] != rd_done_tog[0]);
+    wire        pop         = dumping && !empty1 && tx_ready;
 
-    wire [1:0]  wr_busy    = wr_fill_tog ^ done_c2;
-    wire        wr_full    = wr_bank ? full1 : full0;
-    wire        rd_empty   = rd_bank ? empty1 : empty0;
-    wire        bank_ready = (fill_c2[rd_bank] != rd_done_tog[rd_bank]);
-    wire        push       = packed_valid && !wr_busy[wr_bank] && !wr_full;
-    wire        pop        = bank_ready && !rd_empty && tx_ready;
-
-    assign packed_ready = !wr_busy[wr_bank] && !wr_full;
-    assign tx_data      = rd_bank ? dout1 : dout0;
+    assign packed_ready = !full0;
 
     always @(posedge samp_clk) begin
         if (samp_rst) begin
             wr_n        <= 10'd0;
-            wr_bank     <= 1'b0;
             wr_fill_tog <= 2'b00;
-            done_c1     <= 2'b00;
-            done_c2     <= 2'b00;
-        end else begin
-            done_c1 <= rd_done_tog;
-            done_c2 <= done_c1;
-            if (push) begin
-                if (wr_n == 10'd1023) begin
-                    wr_n                 <= 10'd0;
-                    wr_fill_tog[wr_bank] <= ~wr_fill_tog[wr_bank];
-                    wr_bank              <= ~wr_bank;
-                end else
-                    wr_n <= wr_n + 10'd1;
-            end
+        end else if (push) begin
+            if (wr_n == 10'd1023) begin
+                wr_n           <= 10'd0;
+                wr_fill_tog[0] <= ~wr_fill_tog[0];
+            end else
+                wr_n <= wr_n + 10'd1;
         end
     end
 
-    la_fifo36_fwft u_b0 (
+    la_fifo36_fwft u_f0 (
         .wr_clk (samp_clk),
-        .rd_clk (cap_clk),
+        .rd_clk (samp_clk),
         .rst    (samp_rst),
         .din    (packed_word),
-        .wr_en  (push && (wr_bank == 1'b0)),
+        .wr_en  (push),
         .full   (full0),
-        .dout   (dout0),
-        .rd_en  (pop && (rd_bank == 1'b0)),
+        .dout   (fifo_mid),
+        .rd_en  (xfer),
         .empty  (empty0)
     );
 
-    la_fifo36_fwft u_b1 (
+    la_fifo36_fwft u_f1 (
         .wr_clk (samp_clk),
         .rd_clk (cap_clk),
-        .rst    (samp_rst),
-        .din    (packed_word),
-        .wr_en  (push && (wr_bank == 1'b1)),
+        .rst    (cap_rst),
+        .din    (fifo_mid),
+        .wr_en  (xfer),
         .full   (full1),
-        .dout   (dout1),
-        .rd_en  (pop && (rd_bank == 1'b1)),
+        .dout   (tx_data),
+        .rd_en  (pop),
         .empty  (empty1)
     );
 
@@ -344,24 +330,31 @@ module pvla_capture #(
         if (cap_rst) begin
             fill_c1     <= 2'b00;
             fill_c2     <= 2'b00;
+            dumping     <= 1'b0;
             beat        <= 10'd0;
-            rd_bank     <= 1'b0;
             rd_done_tog <= 2'b00;
         end else begin
             fill_c1 <= wr_fill_tog;
             fill_c2 <= fill_c1;
-            if (pop) begin
+            if (!dumping) begin
+                beat <= 10'd0;
+                // Occupancy >= 1024 (CDC of 1024 writes). Do not wait
+                // on EMPTY to start — that was the 14:04 0-byte IN.
+                if (occ_ge_1024)
+                    dumping <= 1'b1;
+            end else if (pop) begin
                 if (beat == 10'd1023) begin
-                    beat                 <= 10'd0;
-                    rd_done_tog[rd_bank] <= ~rd_done_tog[rd_bank];
-                    rd_bank              <= ~rd_bank;
+                    dumping      <= 1'b0;
+                    rd_done_tog[0] <= ~rd_done_tog[0];
+                    beat         <= 10'd0;
                 end else
                     beat <= beat + 10'd1;
             end
         end
     end
 
-    wire tx_valid = bank_ready && !rd_empty;
+    wire wr_full  = full0;
+    wire tx_valid = dumping && !empty1;
     wire tx_last  = tx_valid && (beat == 10'd1023);
 
     // Overflow: a packed word arrived while the write bank was full.
@@ -419,7 +412,7 @@ module pvla_capture #(
             assign m_axis_tdata  = 32'h0;
             assign m_axis_tvalid = 1'b0;
             assign m_axis_tlast  = 1'b0;
-            assign tx_active     = bank_ready;
+            assign tx_active     = dumping;
         end else begin : g_stream
             assign phy_rx_data  = 32'h0;
             assign phy_rx_be    = 4'h0;

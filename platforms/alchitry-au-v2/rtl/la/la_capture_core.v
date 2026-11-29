@@ -1,14 +1,14 @@
 `timescale 1ns / 1ps
-// Stream packed 8-bit LA samples through two independent 4 KiB FIFO36
-// banks, then the PR #18 FT601 PHY. NEVER RD: host IN only. ALWAYS_DRIVE
-// so the 4 KiB write bursts stay on the proven TX_ONLY pad path (OBUF,
+// Stream packed 8-bit LA samples through cascaded 4 KiB FIFO36 banks,
+// then the PR #18 FT601 PHY. NEVER RD: host IN only. ALWAYS_DRIVE so
+// the 4 KiB write bursts stay on the proven TX_ONLY pad path (OBUF,
 // Lucid DATA-before-WR). WR deasserts when TXE (PHY can_wr).
 //
 // 8 ch / 200 MS/s = 50 Mword/s USB: one packed word every 2 ft_clk when
-// the write bank has room. Sampler enable is wr_ready && rate_div, not
-// PHY tx_ready / TXE. Ping-pong dumps a *full* bank of 1024 at 1/ft_clk
-// (WR held). Do not gate tx_valid on a dump_q/FULL FSM — that was the
-// live 0-byte IN / ReadPipeAsync hang. TXE only pops the dump word.
+// the cascade has room. Sampler enable is wr_ready && rate_div, not
+// PHY tx_ready / TXE. Dump starts at occupancy >= 1024 (14:31 live
+// wrap 00 01 02 03). Independent-bank write-count dump is not used.
+// TXE only pops. FIFO36 owns ADDRB.
 module la_capture_core #(
     parameter [1:0] SOURCE = 2'd0
 ) (
@@ -41,8 +41,8 @@ module la_capture_core #(
     wire        rx_valid;
 
     // 100 MHz ft_clk, one 32-bit word every 2 clocks = 50 Mword/s =
-    // 200 MS/s at 4 samples/word. Freeze the divider when the write
-    // bank is full so a later wr_ready does not glitch two enables.
+    // 200 MS/s at 4 samples/word. Freeze the divider when the FIFO is
+    // full so a later wr_ready does not glitch two enables in a row.
     reg rate_div;
     always @(posedge ft_clk) begin
         if (rst)

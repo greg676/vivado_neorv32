@@ -192,12 +192,14 @@ def main() -> int:
         err("pvla_capture.v must keep RX unused (rx_ready=0) for TX-only host IN")
     if "TX_BURST_WORDS" not in cap:
         err("pvla_capture.v must set TX_BURST_WORDS (4 KiB bursts)")
-    if cap.count("la_fifo36_fwft") < 2:
-        err("pvla_capture.v must use two independent FIFO36 banks (not a cascade)")
-    if "xfer" in cap:
-        err("pvla_capture.v must not cascade f0→f1 (dump-after-1024 hang / 0-byte IN)")
-    if "dumping" in cap:
-        err("pvla_capture.v must not gate TX on dump_q/FULL (live 0-byte IN)")
+    if "la_fifo36_fwft" not in cap:
+        err("pvla_capture.v must dump through FIFO36 FWFT (not inferred dual-BRAM skip-4)")
+    if "xfer" not in cap:
+        err("pvla_capture.v must cascade f0→f1 (14:31 occupancy dump)")
+    if "occ_ge_1024" not in cap:
+        err("pvla_capture.v must start dump at occupancy >= 1024")
+    if "u_b0" in cap:
+        err("pvla_capture.v must not use independent-bank dump (0 USB samples on live Au)")
     if ".clk          (samp_clk)" not in cap:
         err("pvla_capture.v packers must share samp_clk with the source (no clk200 CDC)")
     if "pack_ready &&" not in cap:
