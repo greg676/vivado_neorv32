@@ -61,9 +61,9 @@ echo "PulseView Connect Scan label:"
 echo "  driver : PVLA Alchitry Au V2 Ft+ (pvla)"
 echo "  device : PVLA Alchitry Au V2 Ft+ with 8 channels"
 echo
-echo "Packed counter as numbers (stock Add decoder popup, not auto-applied):"
+echo "Packed counter as numbers (stock Add decoder popup, not last-session restore):"
+echo "  pulseview-pvla passes -c (--clean); does not restore ~/.local/share/pulseview."
 echo "  Add decoder → Parallel (or I2C / SPI / UART); D0–D7 auto-match; leave CLK unused."
-echo "  pulseview-pvla does not pass -s and does not load pvla-parallel.pvs."
 echo "  Optional later: File → Restore session setup → $HERE/session/pvla-parallel.pvs"
 echo
 echo "udev (once):"

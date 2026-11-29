@@ -10,9 +10,13 @@ if grep -q 'export SIGROKDECODE_DIR="$HERE/overlay/decoders"' "$WRAP"; then
 	exit 1
 fi
 exec_line=$(grep -E '^exec pulseview' "$WRAP")
-if [ "$exec_line" != 'exec pulseview "$@"' ]; then
-	echo "FAIL: pulseview-pvla must exec pulseview with caller args only (no -s / session)" >&2
+if [ "$exec_line" != 'exec pulseview -c "$@"' ]; then
+	echo "FAIL: pulseview-pvla must exec pulseview -c (no last-session restore, no -s)" >&2
 	echo "got: $exec_line" >&2
+	exit 1
+fi
+if grep -E '(^|[[:space:]])-s[[:space:]]|pvla-parallel\.pvs' "$WRAP" | grep -v '^#'; then
+	echo "FAIL: pulseview-pvla must not pass -s or auto-apply a .pvs" >&2
 	exit 1
 fi
 grep -q 'pvla-decoder-path.sh' "$WRAP"

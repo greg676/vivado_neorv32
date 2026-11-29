@@ -34,7 +34,7 @@ After Connect → Scan (or after a capture), use the stock **Add decoder** popup
 2. Probe names already match: Parallel **D0–D7** auto-assign to channels D0–D7. Leave **CLK** as `-` (sample on any data change).
 3. Zoom the **Items** row: `00`, `01`, `02`, … is the packed counter in hex.
 
-Launch is stock PulseView: **Add decoder** lists UART / I2C / SPI / Parallel. `pulseview-pvla` does **not** pass `-s` and does **not** auto-apply `pvla-parallel.pvs` or **PVLA counter**. Combined `SIGROKDECODE_DIR` prepends `overlay/decoders` onto the stock dir so those PDs stay listed. Do not set `SIGROKDECODE_DIR` to the overlay alone.
+Launch is stock PulseView: **Add decoder** lists UART / I2C / SPI / Parallel. `pulseview-pvla` always passes **`-c`** (`--clean`) so PulseView 0.4.2 does **not** restore the last session from `~/.local/share/pulseview`. It does **not** pass `-s` and does **not** auto-apply `pvla-parallel.pvs` or **PVLA counter**. Combined `SIGROKDECODE_DIR` prepends `overlay/decoders` onto the stock dir so those PDs stay listed. Do not set `SIGROKDECODE_DIR` to the overlay alone. Do not wipe the shared session dir (stock PulseView for the other LAs uses it).
 
 Optional (not launch default): stack **PVLA counter** on Parallel for decimal + `0xNN`, or **File → Restore session setup** → `session/pvla-parallel.pvs`.
 

@@ -34,5 +34,7 @@ if [ -z "${FTD3XX_LIB:-}" ] && [ -f "$D3XX_DIR/libftd3xx.so" ]; then
 	export FTD3XX_LIB="$D3XX_DIR/libftd3xx.so"
 fi
 export LD_LIBRARY_PATH="$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-# Stock Add decoder popup. Do not load a session file on launch.
-exec pulseview "$@"
+# -c / --clean: do not restore last session from ~/.local/share/pulseview.
+# Stock Add decoder popup. Do not pass -s / a .pvs. Do not wipe the shared
+# session dir (stock pulseview for the other LAs uses it).
+exec pulseview -c "$@"
