@@ -63,7 +63,6 @@ struct pvla_d3xx {
 	int active[PVLA_NFLIGHT];
 	int stream_on;
 	int urb_error;
-	int close_scheduled;
 };
 
 #define PVLA_FT_OK		0
@@ -317,22 +316,13 @@ static void d3xx_release(struct pvla_d3xx *d)
 	d->handle = NULL;
 }
 
-/* After session poll returns. Never AbortPipe/FT_Close from a libusb callback. */
-static gboolean d3xx_idle_close(gpointer data)
+static void d3xx_finish(struct pvla_d3xx **dp)
 {
-	struct pvla_d3xx *d = data;
-
-	d3xx_release(d);
-	g_free(d);
-	return G_SOURCE_REMOVE;
-}
-
-static void d3xx_schedule_close(struct pvla_d3xx *d)
-{
-	if (!d || d->close_scheduled)
+	if (!dp || !*dp)
 		return;
-	d->close_scheduled = 1;
-	g_idle_add(d3xx_idle_close, d);
+	d3xx_release(*dp);
+	g_free(*dp);
+	*dp = NULL;
 }
 
 /* Linux D3XX: URB/stream size before FT_Create (FTDI streamer). */
@@ -490,11 +480,9 @@ SR_PRIV int pvla_dev_close(struct sr_dev_inst *sdi)
 		pvla_acquisition_stop(sdi);
 	else
 		pvla_abort_acquisition(sdi);
-	if (devc->d3xx) {
-		d3xx_schedule_close(devc->d3xx);
-		devc->d3xx = NULL;
-	}
-	/* Skip libusb_close while D3XX still owns the USB context (idle Close). */
+	if (devc->d3xx)
+		d3xx_finish(&devc->d3xx);
+	/* D3XX Close already ran; skip libusb_close (D3XX owned that ctx). */
 	if (!devc->use_d3xx && usb && usb->devhdl) {
 		libusb_release_interface(usb->devhdl, PVLA_USB_IFACE_DATA);
 		libusb_release_interface(usb->devhdl, PVLA_USB_IFACE_COMM);
@@ -761,7 +749,7 @@ SR_PRIV void pvla_abort_acquisition(const struct sr_dev_inst *sdi)
 	if (!devc)
 		return;
 	devc->acquisition_running = 0;
-	/* No AbortPipe/FT_Close here: D3XX owns libusb until idle drain+Close. */
+	/* No AbortPipe/FT_Close here. Drain+Close after SR_DF_END, not abort. */
 	for (i = 0; i < PVLA_NFLIGHT; i++) {
 		if (devc->transfers[i] && devc->inflight[i])
 			libusb_cancel_transfer(devc->transfers[i]);
@@ -874,6 +862,9 @@ SR_PRIV int pvla_acquisition_stop(struct sr_dev_inst *sdi)
 			usb_source_remove(sdi->session, drvc->sr_ctx);
 		std_session_send_df_end(sdi);
 	}
+	/* After SR_DF_END / session Stopped, before hwdriver cleanup/libusb_exit. */
+	if (devc->use_d3xx && devc->d3xx)
+		d3xx_finish(&devc->d3xx);
 	if (!devc->use_d3xx)
 		free_usb_urbs(devc);
 	devc->stop_pending = 0;
