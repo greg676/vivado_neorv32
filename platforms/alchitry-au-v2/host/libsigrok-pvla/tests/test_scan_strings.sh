@@ -71,4 +71,23 @@ if awk '/^SR_PRIV void pvla_abort_acquisition\(/,/^}/' "$PROTO_C" | grep -q 'Abo
 	echo "FAIL: abort_acquisition must not AbortPipe" >&2
 	exit 1
 fi
+PVS="$ROOT/session/pvla-parallel.pvs"
+PD="$ROOT/overlay/decoders/pvla_counter/pd.py"
+grep -q 'decoder0\\id=parallel' "$PVS"
+grep -q 'decoder1\\id=pvla_counter' "$PVS"
+if grep -qi uart "$PVS"; then
+	echo "FAIL: Parallel session must not use UART" >&2
+	exit 1
+fi
+for i in 0 1 2 3 4 5 6 7; do
+	grep -q "assigned_signal_name=D$i" "$PVS"
+done
+# CLK must stay unassigned so Parallel samples on any D0–D7 edge.
+if grep '^channel0\\' "$PVS" | grep -q assigned_signal_name; then
+	echo "FAIL: Parallel CLK must be unused" >&2
+	exit 1
+fi
+grep -q "id = 'pvla_counter'" "$PD"
+grep -q "inputs = \\['parallel'\\]" "$PD"
+grep -q '%u (0x%02x)' "$PD"
 echo "PASS scan strings: PVLA Alchitry Au V2 Ft+ (pvla)"

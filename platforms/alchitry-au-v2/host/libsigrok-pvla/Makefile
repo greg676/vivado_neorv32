@@ -16,6 +16,8 @@ test: tests/test_unpack tests/test_d3xx_conf
 	./tests/test_unpack
 	./tests/test_d3xx_conf
 	sh tests/test_scan_strings.sh
+	python3 tests/mk_counter_sr.py session/counter.sr
+	python3 -m py_compile overlay/decoders/pvla_counter/pd.py overlay/decoders/pvla_counter/__init__.py
 
 clean:
 	rm -f tests/test_unpack tests/test_d3xx_conf

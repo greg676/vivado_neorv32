@@ -23,4 +23,33 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 
 Connect → Step 1 **PVLA Alchitry Au V2 Ft+ (pvla)** → USB → Scan.
 
+## Show the packed counter as numbers (Parallel, not UART)
+
+The FPGA stream is 8-bit packed samples on **D0–D7** (1 byte/sample). Stock PulseView **0.4.2 Parallel** turns that bus into hex annotations. UART is the wrong decoder.
+
+After Connect → Scan (or after a capture):
+
+1. **Add decoder** → search **Parallel** (not UART) → add it.
+2. Probe names already match: Parallel **D0–D7** auto-assign to channels D0–D7. Leave **CLK** as `-` (sample on any data change).
+3. Zoom the **Items** row: `00`, `01`, `02`, … is the packed counter in hex.
+
+To also show decimal, stack **PVLA counter** on that Parallel row (decimal + `0xNN`). `pulseview-pvla` sets `SIGROKDECODE_DIR` so that stacked decoder is on the list.
+
+Or restore the session default after Connect:
+
+**File → Restore session setup** → `session/pvla-parallel.pvs`
+
+Offline check (no hardware):
+
+```bash
+./pulseview-pvla -i session/counter.sr -s session/pvla-parallel.pvs
+```
+
+`sigrok-cli` (same mapping):
+
+```bash
+sigrok-cli -i session/counter.sr \
+  -P parallel:d0=D0:d1=D1:d2=D2:d3=D3:d4=D4:d5=D5:d6=D6:d7=D7
+```
+
 Does not flash. Does not rewrite NeoRV32. SRAM Au bitstream is unchanged.

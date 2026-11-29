@@ -60,6 +60,11 @@ echo "PulseView Connect Scan label:"
 echo "  driver : PVLA Alchitry Au V2 Ft+ (pvla)"
 echo "  device : PVLA Alchitry Au V2 Ft+ with 8 channels"
 echo
+echo "Packed counter as numbers (stock Parallel, not UART):"
+echo "  Add decoder → Parallel; D0–D7 auto-match; leave CLK unused."
+echo "  Or File → Restore session setup → $HERE/session/pvla-parallel.pvs"
+echo "  Offline: $HERE/pulseview-pvla -i $HERE/session/counter.sr -s $HERE/session/pvla-parallel.pvs"
+echo
 echo "udev (once):"
 echo "  sudo cp $HERE/udev/60-libsigrok-pvla.rules /etc/udev/rules.d/"
 echo "  sudo udevadm control --reload-rules && sudo udevadm trigger"

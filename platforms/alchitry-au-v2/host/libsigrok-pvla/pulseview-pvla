@@ -2,8 +2,13 @@
 # PulseView 0.4.2 with the rebuilt libsigrok that contains the pvla driver.
 # Keep the distro pulseview binary. Do not upgrade past 0.4.2.
 set -eu
+HERE=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 PREFIX="${PVLA_SIGROK_PREFIX:-$HOME/.local/pvla-sigrok}"
 D3XX_DIR="${D3XX_DIR:-$HOME/ft601-host/d3xx/unpack/linux-arm-v8}"
+# Stock Parallel + stacked PVLA counter (decimal/hex). Additive to system PDs.
+if [ -z "${SIGROKDECODE_DIR:-}" ] && [ -d "$HERE/overlay/decoders" ]; then
+	export SIGROKDECODE_DIR="$HERE/overlay/decoders"
+fi
 if [ ! -e "$PREFIX/lib/libsigrok.so.4" ] && [ ! -e "$PREFIX/lib/libsigrok.so" ]; then
 	echo "pvla libsigrok not found in $PREFIX" >&2
 	echo "Run: $PWD/install-jetson.sh  (from host/libsigrok-pvla)" >&2
