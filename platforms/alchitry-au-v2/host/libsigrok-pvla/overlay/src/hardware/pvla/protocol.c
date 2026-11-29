@@ -33,6 +33,8 @@ typedef pvla_dword pvla_status;
 
 struct pvla_d3xx_api {
 	void *lib;
+	/* Linux-only; URB/stream size. Must run before FT_Create. */
+	pvla_status (*SetTransferParams)(void *conf, pvla_dword fifo_id);
 	pvla_status (*Create)(void *id, pvla_dword flags, void **handle);
 	pvla_status (*Close)(void *handle);
 	pvla_status (*SetPipeTimeout)(void *h, unsigned char pipe, pvla_dword ms);
@@ -54,6 +56,7 @@ struct pvla_d3xx_api {
 struct pvla_d3xx {
 	struct pvla_d3xx_api api;
 	void *handle;
+	unsigned chunk_bytes;
 	unsigned char ov[PVLA_NFLIGHT][PVLA_OV_BYTES];
 	unsigned char *urb[PVLA_NFLIGHT];
 	int ov_inited[PVLA_NFLIGHT];
@@ -63,7 +66,40 @@ struct pvla_d3xx {
 
 #define PVLA_FT_OK		0
 #define PVLA_FT_IO_PENDING	32
-#define PVLA_FT_OPEN_BY_INDEX	1
+/* FT_OPEN_BY_SERIAL_NUMBER is 1; INDEX is 0x10. */
+#define PVLA_FT_OPEN_BY_INDEX	0x00000010
+
+/*
+ * Linux D3XX FT_TRANSFER_CONF (BOOL=int). dwURBBufferSize < 512 → 32 KiB
+ * default, which is too small for FT_ReadPipeAsync.
+ */
+struct pvla_pipe_xfer_conf {
+	int fPipeNotUsed;
+	int fNonThreadSafeTransfer;
+	uint8_t bURBCount;
+	uint8_t _pad_b;
+	uint16_t wURBBufferCount;
+	uint32_t dwURBBufferSize;
+	uint32_t dwStreamingSize;
+};
+
+struct pvla_xfer_conf {
+	uint16_t wStructSize;
+	uint16_t _pad_w;
+	struct pvla_pipe_xfer_conf pipe[2];
+	int fStopReadingOnURBUnderrun;
+	int fBitBangMode;
+	int fKeepDeviceSideBufferAfterReopen;
+};
+
+static unsigned pvla_d3xx_chunk(unsigned want)
+{
+	if (want < PVLA_D3XX_CHUNK_MIN)
+		want = PVLA_D3XX_CHUNK_MIN;
+	if (want > PVLA_D3XX_CHUNK_MAX)
+		want = PVLA_D3XX_CHUNK_MAX;
+	return want;
+}
 
 static struct pvla_d3xx_api d3xx_shared;
 static int d3xx_tried;
@@ -119,6 +155,7 @@ static int d3xx_bind(struct pvla_d3xx_api *api)
 	} \
 } while (0)
 
+	PVLA_DLSYM(SetTransferParams, "FT_SetTransferParams");
 	PVLA_DLSYM(Create, "FT_Create");
 	PVLA_DLSYM(Close, "FT_Close");
 	PVLA_DLSYM(SetPipeTimeout, "FT_SetPipeTimeout");
@@ -228,6 +265,28 @@ static void d3xx_release(struct pvla_d3xx *d)
 	d->handle = NULL;
 }
 
+/* Linux D3XX: URB/stream size before FT_Create (FTDI streamer). */
+static void d3xx_set_transfer_params(struct pvla_d3xx_api *api)
+{
+	struct pvla_xfer_conf conf;
+	unsigned i;
+	pvla_status st;
+
+	memset(&conf, 0, sizeof(conf));
+	conf.wStructSize = (uint16_t)sizeof(conf);
+	conf.pipe[0].fNonThreadSafeTransfer = 1;
+	conf.pipe[0].bURBCount = 8;
+	conf.pipe[0].wURBBufferCount = 16;
+	conf.pipe[0].dwURBBufferSize = PVLA_D3XX_CHUNK_MAX;
+	conf.pipe[1].fNonThreadSafeTransfer = 1;
+	for (i = 0; i < 4; i++) {
+		st = api->SetTransferParams(&conf, i);
+		if (st != PVLA_FT_OK)
+			sr_warn("FT_SetTransferParams fifo %u status %u.",
+				i, (unsigned)st);
+	}
+}
+
 static int d3xx_open(struct sr_dev_inst *sdi)
 {
 	struct dev_context *devc = sdi->priv;
@@ -240,22 +299,29 @@ static int d3xx_open(struct sr_dev_inst *sdi)
 
 	d = g_malloc0(sizeof(*d));
 	d->api = d3xx_shared;
+	d->chunk_bytes = pvla_d3xx_chunk(PVLA_CHUNK_BYTES);
+	d3xx_set_transfer_params(&d->api);
 	st = d->api.Create((void *)(uintptr_t)0, PVLA_FT_OPEN_BY_INDEX, &d->handle);
 	if (st != PVLA_FT_OK || !d->handle) {
-		sr_err("FT_Create failed (%u).", (unsigned)st);
+		sr_err("FT_Create failed (%u) flags 0x%x.",
+		       (unsigned)st, PVLA_FT_OPEN_BY_INDEX);
 		g_free(d);
 		return SR_ERR;
 	}
-	d->api.SetPipeTimeout(d->handle, PVLA_PIPE_IN, 1000);
-	st = d->api.SetStreamPipe(d->handle, 0, 1, 0, PVLA_CHUNK_BYTES);
-	if (st != PVLA_FT_OK)
-		sr_warn("FT_SetStreamPipe 4 KiB status %u; overlapped IN still tried.",
-			(unsigned)st);
-	else
-		d->stream_on = 1;
+	/* Infinite IN timeout like FTDI streamer; poll GetOverlappedResult. */
+	d->api.SetPipeTimeout(d->handle, PVLA_PIPE_IN, 0);
+	st = d->api.SetStreamPipe(d->handle, 0, 1, 0, d->chunk_bytes);
+	if (st != PVLA_FT_OK) {
+		sr_err("FT_SetStreamPipe %u bytes failed (%u).",
+		       d->chunk_bytes, (unsigned)st);
+		d3xx_release(d);
+		g_free(d);
+		return SR_ERR;
+	}
+	d->stream_on = 1;
 
 	for (i = 0; i < PVLA_NFLIGHT; i++) {
-		d->urb[i] = g_malloc(PVLA_CHUNK_BYTES);
+		d->urb[i] = g_malloc(d->chunk_bytes);
 		memset(d->ov[i], 0, sizeof(d->ov[i]));
 		if (d->api.InitializeOverlapped(d->handle, d->ov[i]) != PVLA_FT_OK) {
 			sr_err("FT_InitializeOverlapped %u failed.", i);
@@ -268,7 +334,8 @@ static int d3xx_open(struct sr_dev_inst *sdi)
 
 	devc->d3xx = d;
 	devc->use_d3xx = 1;
-	sr_info("Opened PVLA via D3XX overlapped IN, 4 KiB × %d.", PVLA_NFLIGHT);
+	sr_info("Opened PVLA via D3XX overlapped IN, %u KiB × %d (OPEN_BY_INDEX 0x%x).",
+		d->chunk_bytes / 1024, PVLA_NFLIGHT, PVLA_FT_OPEN_BY_INDEX);
 	return SR_OK;
 }
 
@@ -373,9 +440,12 @@ static int d3xx_start_async(struct pvla_d3xx *d, unsigned slot)
 	pvla_status st;
 
 	st = d->api.ReadPipeAsync(d->handle, PVLA_FIFO_CH0, d->urb[slot],
-				  PVLA_CHUNK_BYTES, &dummy, d->ov[slot]);
-	if (st != PVLA_FT_OK && st != PVLA_FT_IO_PENDING)
+				  d->chunk_bytes, &dummy, d->ov[slot]);
+	if (st != PVLA_FT_OK && st != PVLA_FT_IO_PENDING) {
+		sr_err("FT_ReadPipeAsync slot %u status %u (chunk %u).",
+		       slot, (unsigned)st, d->chunk_bytes);
 		return SR_ERR;
+	}
 	d->active[slot] = 1;
 	return SR_OK;
 }
