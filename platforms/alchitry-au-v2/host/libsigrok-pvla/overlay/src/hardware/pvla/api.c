@@ -33,8 +33,12 @@ static const uint32_t devopts[] = {
 	SR_CONF_CONTINUOUS,
 	SR_CONF_LIMIT_SAMPLES | SR_CONF_GET | SR_CONF_SET,
 	SR_CONF_SAMPLERATE | SR_CONF_GET | SR_CONF_SET | SR_CONF_LIST,
+	SR_CONF_BUFFERSIZE | SR_CONF_GET | SR_CONF_SET | SR_CONF_LIST,
 	SR_CONF_CONN | SR_CONF_GET,
 };
+
+/* PulseView "Buffer size" = pre-trig RAMB36 count. Ping-pong stays 2. */
+static uint64_t pretrig_brams[PVLA_PRETRIG_BRAM_MAX - PVLA_PRETRIG_BRAM_MIN + 1];
 
 /* Advertised 8-channel set. FPGA rate is the SRAM bitstream; this stamps PulseView. */
 static const uint64_t samplerates[] = {
@@ -110,6 +114,7 @@ static GSList *scan(struct sr_dev_driver *di, GSList *options)
 
 		devc = g_malloc0(sizeof(struct dev_context));
 		devc->cur_samplerate = PVLA_DEFAULT_SAMPLERATE;
+		devc->pretrig_bram = PVLA_PRETRIG_BRAM_DEFAULT;
 		sdi->priv = devc;
 		devices = g_slist_append(devices, sdi);
 		sr_info("Found %s %s at %d.%d (%s).",
@@ -152,6 +157,12 @@ static int config_get(uint32_t key, GVariant **data,
 		devc = sdi->priv;
 		*data = g_variant_new_uint64(devc->limit_samples);
 		break;
+	case SR_CONF_BUFFERSIZE:
+		if (!sdi)
+			return SR_ERR;
+		devc = sdi->priv;
+		*data = g_variant_new_uint64(devc->pretrig_bram);
+		break;
 	default:
 		return SR_ERR_NA;
 	}
@@ -175,6 +186,13 @@ static int config_set(uint32_t key, GVariant *data,
 	case SR_CONF_LIMIT_SAMPLES:
 		devc->limit_samples = g_variant_get_uint64(data);
 		break;
+	case SR_CONF_BUFFERSIZE: {
+		uint64_t n = g_variant_get_uint64(data);
+		if (n < PVLA_PRETRIG_BRAM_MIN || n > PVLA_PRETRIG_BRAM_MAX)
+			return SR_ERR_ARG;
+		devc->pretrig_bram = n;
+		break;
+	}
 	default:
 		return SR_ERR_NA;
 	}
@@ -193,6 +211,13 @@ static int config_list(uint32_t key, GVariant **data,
 	case SR_CONF_SAMPLERATE:
 		*data = std_gvar_samplerates(ARRAY_AND_SIZE(samplerates));
 		break;
+	case SR_CONF_BUFFERSIZE: {
+		unsigned int i;
+		for (i = 0; i < ARRAY_SIZE(pretrig_brams); i++)
+			pretrig_brams[i] = PVLA_PRETRIG_BRAM_MIN + i;
+		*data = std_gvar_array_u64(ARRAY_AND_SIZE(pretrig_brams));
+		break;
+	}
 	default:
 		return SR_ERR_NA;
 	}

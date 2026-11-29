@@ -10,6 +10,7 @@ Named PulseView **0.4.2** / libsigrok **0.5.2** hardware driver so Connect → S
 | USB | `0403:601f` only (not FT2232 JTAG `0403:6010`) |
 | IN | D3XX overlapped 256 KiB–1 MiB (`FT_SetTransferParams` before `FT_Create`; `~/ft601-host/d3xx/unpack/linux-arm-v8`). Libusb fallback stays 4 KiB. |
 | Channels | D0–D7 @ 200 MHz advertised |
+| Buffer size | Pre-trig **RAMB36** count **4–40**, default **16**. Not the 2-block 4 KiB ping-pong. |
 
 Stock Ubuntu PulseView does **not** know this VID/PID. Rebuild libsigrok 0.5.2 with this overlay; keep the distro PulseView 0.4.2 binary.
 

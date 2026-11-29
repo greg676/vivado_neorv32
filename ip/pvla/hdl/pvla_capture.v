@@ -16,7 +16,8 @@ module pvla_capture #(
     parameter integer C_HAS_AXI         = 1,
     parameter integer C_NUM_CH          = 8,
     parameter integer C_SAMPLE_MHZ      = 200,
-    parameter integer C_PRETRIG_SAMPLES = 4096,
+    parameter integer C_PRETRIG_BRAM    = 16,
+    parameter integer C_PRETRIG_SAMPLES = 65536,
     parameter integer C_DEFAULT_POST    = 2048,
     parameter [1:0]   C_DEFAULT_SOURCE  = 2'd2
 ) (
@@ -65,7 +66,7 @@ module pvla_capture #(
     localparam integer CMD_ABRT = 4;
 
     (* keep = "true" *) wire unused_pre =
-        (C_PRETRIG_SAMPLES[0] ^ C_DEFAULT_POST[0]);
+        (C_PRETRIG_SAMPLES[0] ^ C_DEFAULT_POST[0] ^ C_PRETRIG_BRAM[0]);
 
     wire [7:0] probe_pad;
     generate
@@ -251,6 +252,25 @@ module pvla_capture #(
         .dump_active     (dump_active),
         .banks_full      (banks_full)
     );
+
+    // Circular lock lookback. Independent of the 2-block ping-pong.
+    wire        pre_we = armed_r && (is_pat ? fill_valid : live_valid);
+    wire [31:0] pre_q;
+    wire [15:0] pre_wr;
+
+    pvla_pretrig_bram #(
+        .C_PRETRIG_BRAM (C_PRETRIG_BRAM)
+    ) u_pre (
+        .clk      (cap_clk),
+        .rst      (pp_rst),
+        .we       (pre_we),
+        .wdata    (fill_data),
+        .last_q   (pre_q),
+        .wr_index (pre_wr)
+    );
+
+    (* keep = "true" *) wire [31:0] pre_q_keep  = pre_q;
+    (* keep = "true" *) wire [15:0] pre_wr_keep = pre_wr;
 
     wire live_drop = live_valid && armed_r && !is_pat && !wr_ready;
 

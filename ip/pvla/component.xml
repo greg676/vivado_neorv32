@@ -1440,9 +1440,14 @@
         <spirit:value spirit:format="long" spirit:resolve="generated" spirit:id="MODELPARAM_VALUE.C_SAMPLE_MHZ">200</spirit:value>
       </spirit:modelParameter>
       <spirit:modelParameter spirit:dataType="integer">
+        <spirit:name>C_PRETRIG_BRAM</spirit:name>
+        <spirit:displayName>C Pretrig Bram</spirit:displayName>
+        <spirit:value spirit:format="long" spirit:resolve="generated" spirit:id="MODELPARAM_VALUE.C_PRETRIG_BRAM">16</spirit:value>
+      </spirit:modelParameter>
+      <spirit:modelParameter spirit:dataType="integer">
         <spirit:name>C_PRETRIG_SAMPLES</spirit:name>
         <spirit:displayName>C Pretrig Samples</spirit:displayName>
-        <spirit:value spirit:format="long" spirit:resolve="generated" spirit:id="MODELPARAM_VALUE.C_PRETRIG_SAMPLES">4096</spirit:value>
+        <spirit:value spirit:format="long" spirit:resolve="generated" spirit:id="MODELPARAM_VALUE.C_PRETRIG_SAMPLES">65536</spirit:value>
       </spirit:modelParameter>
       <spirit:modelParameter spirit:dataType="integer">
         <spirit:name>C_DEFAULT_POST</spirit:name>
@@ -1573,6 +1578,10 @@
         <spirit:fileType>verilogSource</spirit:fileType>
       </spirit:file>
       <spirit:file>
+        <spirit:name>hdl/pvla_pretrig_bram.v</spirit:name>
+        <spirit:fileType>verilogSource</spirit:fileType>
+      </spirit:file>
+      <spirit:file>
         <spirit:name>hdl/pvla_capture.v</spirit:name>
         <spirit:fileType>verilogSource</spirit:fileType>
       </spirit:file>
@@ -1606,6 +1615,10 @@
       </spirit:file>
       <spirit:file>
         <spirit:name>hdl/pvla_axi_lite.v</spirit:name>
+        <spirit:fileType>verilogSource</spirit:fileType>
+      </spirit:file>
+      <spirit:file>
+        <spirit:name>hdl/pvla_pretrig_bram.v</spirit:name>
         <spirit:fileType>verilogSource</spirit:fileType>
       </spirit:file>
       <spirit:file>
@@ -1691,9 +1704,14 @@
       <spirit:value spirit:format="long" spirit:resolve="user" spirit:id="PARAM_VALUE.C_SAMPLE_MHZ" spirit:choiceRef="choice_pairs_379b5ed8">200</spirit:value>
     </spirit:parameter>
     <spirit:parameter>
+      <spirit:name>C_PRETRIG_BRAM</spirit:name>
+      <spirit:displayName>Pre-trigger RAMB36</spirit:displayName>
+      <spirit:value spirit:format="long" spirit:resolve="user" spirit:id="PARAM_VALUE.C_PRETRIG_BRAM" spirit:minimum="4" spirit:maximum="40" spirit:rangeType="long">16</spirit:value>
+    </spirit:parameter>
+    <spirit:parameter>
       <spirit:name>C_PRETRIG_SAMPLES</spirit:name>
-      <spirit:displayName>Pre-trigger BRAM depth</spirit:displayName>
-      <spirit:value spirit:format="long" spirit:resolve="user" spirit:id="PARAM_VALUE.C_PRETRIG_SAMPLES">4096</spirit:value>
+      <spirit:displayName>Pre-trigger samples (derived)</spirit:displayName>
+      <spirit:value spirit:format="long" spirit:resolve="user" spirit:id="PARAM_VALUE.C_PRETRIG_SAMPLES">65536</spirit:value>
     </spirit:parameter>
     <spirit:parameter>
       <spirit:name>C_DEFAULT_POST</spirit:name>
@@ -1759,7 +1777,7 @@
       <xilinx:definitionSource>package_project</xilinx:definitionSource>
       <xilinx:vendorDisplayName>greg676</xilinx:vendorDisplayName>
       <xilinx:vendorURL>https://github.com/greg676/vivado_neorv32</xilinx:vendorURL>
-      <xilinx:coreRevision>3</xilinx:coreRevision>
+      <xilinx:coreRevision>4</xilinx:coreRevision>
       <xilinx:upgrades>
         <xilinx:canUpgradeFrom>greg676:user:pvla:1.0</xilinx:canUpgradeFrom>
       </xilinx:upgrades>

@@ -43,6 +43,9 @@
 #define PVLA_NFLIGHT			4
 #define PVLA_DEFAULT_SAMPLERATE		SR_MHZ(200)
 #define PVLA_OV_BYTES			256
+#define PVLA_PRETRIG_BRAM_MIN		4
+#define PVLA_PRETRIG_BRAM_MAX		40
+#define PVLA_PRETRIG_BRAM_DEFAULT	16	/* 64 KiB; ping-pong stays 2 */
 
 #define PVLA_VENDOR			"PVLA"
 #define PVLA_MODEL			"Alchitry Au V2 Ft+"
@@ -52,6 +55,7 @@ struct pvla_d3xx;
 struct dev_context {
 	uint64_t cur_samplerate;
 	uint64_t limit_samples;
+	uint64_t pretrig_bram;	/* RAMB36 count 4–40; PulseView Buffer size */
 	uint64_t samples_sent;
 	int acquisition_running;
 	int stop_pending;

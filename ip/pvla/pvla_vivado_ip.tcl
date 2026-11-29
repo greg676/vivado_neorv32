@@ -34,6 +34,7 @@ set file_list [list \
   [file join $au rtl/la/la_pingpong_bram.v] \
   [file join $au rtl/la/la_fifo36_fwft.v] \
   [file join $ip_dir hdl/pvla_axi_lite.v] \
+  [file join $ip_dir hdl/pvla_pretrig_bram.v] \
   [file join $ip_dir hdl/pvla_capture.v] \
   [file join $ip_dir hdl/pvla.v] \
 ]
@@ -103,10 +104,11 @@ proc pvla_user_param { name default fmt {min ""} {max ""} } {
   }
 }
 
-pvla_user_param C_NUM_CH          8    long 1 8
-pvla_user_param C_SAMPLE_MHZ      200  long
-pvla_user_param C_PRETRIG_SAMPLES 4096 long
-pvla_user_param C_DEFAULT_POST    2048 long
+pvla_user_param C_NUM_CH          8     long 1 8
+pvla_user_param C_SAMPLE_MHZ      200   long
+pvla_user_param C_PRETRIG_BRAM    16    long 4 40
+pvla_user_param C_PRETRIG_SAMPLES 65536 long
+pvla_user_param C_DEFAULT_POST    2048  long
 pvla_user_param C_PHY             0    long
 pvla_user_param C_BOARD           0    long
 pvla_user_param C_HAS_AXI         1    long
@@ -207,12 +209,12 @@ proc setup_ip_gui {} {
     -text {PVLA is a fabric logic analyzer that streams to PulseView. User designs keep MIG7/DDR. FT601 pins live in an Ft+ board XDC (SCOPED_TO_REF), not wires on the BD. PHY is Lucid DATA-before-WR with 4 KiB bursts (PR #18/#19).}
 
   set g [ipgui::add_group -name {Capture} -component [ipx::current_core] -parent $page -display_name {Capture}]
-  foreach n {C_NUM_CH C_SAMPLE_MHZ C_PRETRIG_SAMPLES C_DEFAULT_POST C_DEFAULT_SOURCE} {
+  foreach n {C_NUM_CH C_SAMPLE_MHZ C_PRETRIG_BRAM C_DEFAULT_POST C_DEFAULT_SOURCE} {
     ipgui::add_param -name $n -component [ipx::current_core] -parent $g
   }
   set_param_properties C_NUM_CH {Channels (1-8)} {Resizes probe_i. Unused channels pad to 0.}
   set_param_properties C_SAMPLE_MHZ {Sample rate} {200 MS/s first cut (DDR @ 100 MHz). 100 = SDR. 400 later.}
-  set_param_properties C_PRETRIG_SAMPLES {Pre-trigger BRAM depth} {Power of two. Not DDR3. Live dumps in 4 KiB PHY bursts.}
+  set_param_properties C_PRETRIG_BRAM {Pre-trigger RAMB36} {Circular lock buffer. Slider 4–40, default 16 (64 KiB). Ping-pong stays 2 blocks / 4 KiB WR. Au has 50 RAMB36. Not DDR3.}
   set_param_properties C_DEFAULT_POST {Default post-trigger samples} {}
   set_param_properties C_DEFAULT_SOURCE {Default source} {Counter / walking-one / live probes}
 
@@ -239,7 +241,7 @@ ipx::add_file bd/bd.tcl $bd_fs
 set_property type tclSource [ipx::get_files bd/bd.tcl -of_objects $bd_fs]
 
 set_property previous_version_for_upgrade greg676:user:pvla:1.0 [ipx::current_core]
-set_property core_revision 3 [ipx::current_core]
+set_property core_revision 4 [ipx::current_core]
 
 ipx::create_xgui_files [ipx::current_core]
 ipx::update_checksums [ipx::current_core]

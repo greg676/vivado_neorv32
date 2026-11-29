@@ -49,7 +49,7 @@ create_bd_cell -type ip -vlnv greg676:user:pvla:1.0 pvla_0
 set_property -dict [list \
   CONFIG.C_NUM_CH         $pvla_num_ch \
   CONFIG.C_SAMPLE_MHZ     {200} \
-  CONFIG.C_PRETRIG_SAMPLES {4096} \
+  CONFIG.C_PRETRIG_BRAM    {16} \
   CONFIG.C_PHY            $pvla_phy \
   CONFIG.C_BOARD          $pvla_board \
   CONFIG.C_HAS_AXI        $pvla_has_axi \
