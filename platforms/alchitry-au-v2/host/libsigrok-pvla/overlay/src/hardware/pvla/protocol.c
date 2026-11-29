@@ -18,6 +18,7 @@
  */
 
 #include <config.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <dlfcn.h>
@@ -67,23 +68,43 @@ struct pvla_d3xx {
 static struct pvla_d3xx_api d3xx_shared;
 static int d3xx_tried;
 
+static int d3xx_dlopen(struct pvla_d3xx_api *api, const char *path)
+{
+	if (!path || !path[0])
+		return SR_ERR;
+	dlerror();
+	api->lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+	return api->lib ? SR_OK : SR_ERR;
+}
+
 static int d3xx_bind(struct pvla_d3xx_api *api)
 {
-	const char *path;
+	const char *env, *home;
+	char jetson[512];
 	char *err;
+	const char *path = NULL;
 
-	path = getenv("FTD3XX_LIB");
-	if (!path || !path[0])
+	env = getenv("FTD3XX_LIB");
+	home = getenv("HOME");
+	if (home && home[0])
+		snprintf(jetson, sizeof(jetson),
+			 "%s/ft601-host/d3xx/unpack/linux-arm-v8/libftd3xx.so",
+			 home);
+	else
+		jetson[0] = '\0';
+
+	if (d3xx_dlopen(api, env) == SR_OK)
+		path = env;
+	else if (d3xx_dlopen(api, jetson) == SR_OK)
+		path = jetson;
+	else if (d3xx_dlopen(api, "/opt/ftdi/d3xx/libftd3xx.so") == SR_OK)
 		path = "/opt/ftdi/d3xx/libftd3xx.so";
-
-	api->lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-	if (!api->lib) {
-		api->lib = dlopen("libftd3xx.so", RTLD_NOW | RTLD_LOCAL);
-		if (!api->lib) {
-			sr_info("D3XX not loaded (%s); Scan still works, acquire uses libusb.",
-				dlerror());
-			return SR_ERR;
-		}
+	else if (d3xx_dlopen(api, "libftd3xx.so") == SR_OK)
+		path = "libftd3xx.so";
+	else {
+		sr_info("D3XX not loaded (%s); Scan still works, acquire uses libusb.",
+			dlerror());
+		return SR_ERR;
 	}
 
 #define PVLA_DLSYM(field, symbol) do { \
@@ -317,7 +338,10 @@ SR_PRIV int pvla_dev_close(struct sr_dev_inst *sdi)
 	struct dev_context *devc = sdi->priv;
 	struct sr_usb_dev_inst *usb = sdi->conn;
 
-	pvla_abort_acquisition(sdi);
+	if (devc->acquisition_running || devc->submitted)
+		pvla_acquisition_stop(sdi);
+	else
+		pvla_abort_acquisition(sdi);
 	if (devc->d3xx) {
 		d3xx_release(devc->d3xx);
 		g_free(devc->d3xx);
@@ -409,6 +433,49 @@ static int usb_xfer_index(struct dev_context *devc, struct libusb_transfer *xfer
 	return -1;
 }
 
+static void urb_mark_inflight(struct dev_context *devc, int idx)
+{
+	if (idx < 0 || idx >= (int)PVLA_NFLIGHT)
+		return;
+	if (devc->inflight[idx])
+		return;
+	devc->inflight[idx] = 1;
+	devc->submitted++;
+}
+
+static void urb_mark_idle(struct dev_context *devc, int idx)
+{
+	if (idx < 0 || idx >= (int)PVLA_NFLIGHT)
+		return;
+	if (!devc->inflight[idx])
+		return;
+	devc->inflight[idx] = 0;
+	if (devc->submitted)
+		devc->submitted--;
+}
+
+/* After cancel, wait for CANCELLED callbacks. Never call from usb_transfer_cb. */
+static void drain_cancelled_urbs(struct sr_dev_inst *sdi)
+{
+	struct drv_context *drvc;
+	struct dev_context *devc = sdi->priv;
+	struct timeval tv;
+	unsigned int spins = 0;
+
+	if (!sdi->driver || !devc->submitted)
+		return;
+	drvc = sdi->driver->context;
+	if (!drvc || !drvc->sr_ctx)
+		return;
+	while (devc->submitted > 0 && spins++ < 200) {
+		tv.tv_sec = 0;
+		tv.tv_usec = 1000;
+		libusb_handle_events_timeout(drvc->sr_ctx->libusb_ctx, &tv);
+	}
+	if (devc->submitted)
+		sr_warn("drain: %u URB(s) still inflight.", devc->submitted);
+}
+
 static void LIBUSB_CALL usb_transfer_cb(struct libusb_transfer *xfer)
 {
 	struct sr_dev_inst *sdi = xfer->user_data;
@@ -428,12 +495,16 @@ static void LIBUSB_CALL usb_transfer_cb(struct libusb_transfer *xfer)
 		sr_dbg("IN URB status %s.", libusb_error_name(xfer->status));
 	}
 
-	/* No pvla_acquisition_stop / session_list / cancel here: this
-	 * runs under libusb_handle_events (usbi_mutex_lock SIGABRT). */
-	if (xfer->status == LIBUSB_TRANSFER_CANCELLED)
+	/* Never pvla_acquisition_stop / session_list / cancel / free here
+	 * (usbi_mutex_lock SIGABRT). */
+	if (xfer->status == LIBUSB_TRANSFER_CANCELLED) {
+		urb_mark_idle(devc, idx);
 		return;
-	if (!devc->acquisition_running || devc->stop_pending)
+	}
+	if (!devc->acquisition_running || devc->stop_pending) {
+		urb_mark_idle(devc, idx);
 		return;
+	}
 
 	if (xfer->status == LIBUSB_TRANSFER_TIMED_OUT) {
 		/* Session still armed; resubmit the same IN. */
@@ -441,17 +512,20 @@ static void LIBUSB_CALL usb_transfer_cb(struct libusb_transfer *xfer)
 		if (rc != 0) {
 			sr_err("re-submit IN after timeout: %s.",
 			       libusb_error_name(rc));
+			urb_mark_idle(devc, idx);
 			devc->stop_pending = 1;
 		}
 		return;
 	}
 
 	if (xfer->status == LIBUSB_TRANSFER_COMPLETED) {
+		urb_mark_idle(devc, idx);
 		if (idx >= 0)
 			devc->need_session[idx] = 1;
 		return;
 	}
 
+	urb_mark_idle(devc, idx);
 	devc->stop_pending = 1;
 }
 
@@ -490,6 +564,7 @@ static int usb_poll(int fd, int revents, void *cb_data)
 			devc->stop_pending = 1;
 			break;
 		}
+		urb_mark_inflight(devc, (int)i);
 	}
 	if (devc->stop_pending)
 		pvla_acquisition_stop((struct sr_dev_inst *)sdi);
@@ -505,12 +580,11 @@ SR_PRIV void pvla_abort_acquisition(const struct sr_dev_inst *sdi)
 	if (!devc)
 		return;
 	devc->acquisition_running = 0;
-	devc->stop_pending = 0;
 	d = devc->d3xx;
 	if (d && d->handle && d->api.AbortPipe)
 		d->api.AbortPipe(d->handle, PVLA_PIPE_IN);
 	for (i = 0; i < PVLA_NFLIGHT; i++) {
-		if (devc->transfers[i])
+		if (devc->transfers[i] && devc->inflight[i])
 			libusb_cancel_transfer(devc->transfers[i]);
 	}
 }
@@ -526,6 +600,8 @@ static void free_usb_urbs(struct dev_context *devc)
 		}
 		g_free(devc->usb_buf[i]);
 		devc->usb_buf[i] = NULL;
+		devc->inflight[i] = 0;
+		devc->need_session[i] = 0;
 	}
 	devc->submitted = 0;
 }
@@ -541,7 +617,9 @@ SR_PRIV int pvla_acquisition_start(const struct sr_dev_inst *sdi)
 	devc->samples_sent = 0;
 	devc->acquisition_running = 1;
 	devc->stop_pending = 0;
+	devc->submitted = 0;
 	memset(devc->need_session, 0, sizeof(devc->need_session));
+	memset(devc->inflight, 0, sizeof(devc->inflight));
 	std_session_send_df_header(sdi);
 
 	if (devc->use_d3xx && devc->d3xx) {
@@ -569,6 +647,7 @@ SR_PRIV int pvla_acquisition_start(const struct sr_dev_inst *sdi)
 		if (session_list((struct sr_dev_inst *)sdi, PVLA_PIPE_IN,
 				 PVLA_CHUNK_BYTES) != SR_OK) {
 			pvla_abort_acquisition(sdi);
+			drain_cancelled_urbs((struct sr_dev_inst *)sdi);
 			free_usb_urbs(devc);
 			std_session_send_df_end(sdi);
 			return SR_ERR;
@@ -583,11 +662,12 @@ SR_PRIV int pvla_acquisition_start(const struct sr_dev_inst *sdi)
 		if (rc != 0) {
 			sr_err("submit IN: %s.", libusb_error_name(rc));
 			pvla_abort_acquisition(sdi);
+			drain_cancelled_urbs((struct sr_dev_inst *)sdi);
 			free_usb_urbs(devc);
 			std_session_send_df_end(sdi);
 			return SR_ERR;
 		}
-		devc->submitted++;
+		urb_mark_inflight(devc, (int)i);
 	}
 	usb_source_add(sdi->session, drvc->sr_ctx, 100, usb_poll, (void *)sdi);
 	return SR_OK;
@@ -597,15 +677,20 @@ SR_PRIV int pvla_acquisition_stop(struct sr_dev_inst *sdi)
 {
 	struct dev_context *devc = sdi->priv;
 	struct drv_context *drvc = sdi->driver->context;
+	int was_running = devc->acquisition_running;
 
-	if (!devc->acquisition_running)
-		return SR_OK;
+	devc->stop_pending = 1;
 	pvla_abort_acquisition(sdi);
-	if (devc->use_d3xx)
-		sr_session_source_remove(sdi->session, -1);
-	else
-		usb_source_remove(sdi->session, drvc->sr_ctx);
+	if (!devc->use_d3xx)
+		drain_cancelled_urbs(sdi);
+	if (was_running && sdi->session) {
+		if (devc->use_d3xx)
+			sr_session_source_remove(sdi->session, -1);
+		else
+			usb_source_remove(sdi->session, drvc->sr_ctx);
+		std_session_send_df_end(sdi);
+	}
 	free_usb_urbs(devc);
-	std_session_send_df_end(sdi);
+	devc->stop_pending = 0;
 	return SR_OK;
 }

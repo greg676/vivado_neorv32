@@ -59,6 +59,7 @@ struct dev_context {
 	struct libusb_transfer *transfers[PVLA_NFLIGHT];
 	uint8_t *usb_buf[PVLA_NFLIGHT];
 	int need_session[PVLA_NFLIGHT];
+	int inflight[PVLA_NFLIGHT];
 	unsigned int submitted;
 	uint32_t sess;
 
