@@ -54,7 +54,7 @@ echo
 echo "  export LD_LIBRARY_PATH=$PREFIX/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
 echo "  \$PREFIX/bin/sigrok-cli --list-supported | grep pvla"
 echo "  \$PREFIX/bin/sigrok-cli -d pvla --scan"
-echo "  $HERE/pulseview-pvla"
+echo "  $HERE/pulseview-pvla   # LD_LIBRARY_PATH includes ~/ft601-host/d3xx/unpack/linux-arm-v8"
 echo
 echo "PulseView Connect Scan label:"
 echo "  driver : PVLA Alchitry Au V2 Ft+ (pvla)"
