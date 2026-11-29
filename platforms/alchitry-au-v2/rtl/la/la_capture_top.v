@@ -1,9 +1,10 @@
 `timescale 1ns / 1ps
 // Dedicated 8-channel LA capture top for Alchitry Au V2 + Ft+.
 // Same FT601 pads as the 245 loopback. Does not instantiate NeoRV32.
-// Dual FIFO36E1 FWFT (8 KiB) in front of the PR #18 PHY so the sampler
-// never stalls on TXE and WR stays a 4 KiB burst. Packed wrapping
-// 8-bit counter at 8 ch / 200 MS/s = 50 Mword/s USB (one word / 2 ft_clk).
+// Two independent FIFO36E1 banks (4 KiB each) in front of the PR #18 PHY.
+// Fill A to 1024 (not FULL/TXE), dump A as one WR-held burst while filling
+// B. Sampler never stalls on TXE. Packed wrapping 8-bit counter at
+// 8 ch / 200 MS/s = 50 Mword/s USB (one word / 2 ft_clk).
 //
 // SOURCE: 0 = wrapping 8-bit counter, 1 = walking-one.
 module la_capture_top #(

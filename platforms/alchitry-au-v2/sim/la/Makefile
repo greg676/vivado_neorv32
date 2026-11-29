@@ -3,7 +3,7 @@
 IVERILOG ?= iverilog
 VVP      ?= vvp
 PAT_RTL  := ../../rtl/la/la_pattern.v
-PP_RTL   := ../../rtl/la/la_pingpong_bram.v
+PP_RTL   := ../../rtl/la/la_pingpong_bram.v ../../rtl/la/la_fifo36_fwft.v
 CAP_RTL  := ../../rtl/la/la_capture_core.v ../../rtl/ft601/ft601_sync_fifo.v
 PVLA_SRC := ../../../../ip/pvla/hdl/pvla_internal_src.v
 PVLA_PK  := ../../../../ip/pvla/hdl/pvla_word_packer.v

@@ -1,12 +1,14 @@
 `timescale 1ns / 1ps
-// Stream packed 8-bit LA samples through two 4 KiB FIFO36 banks, then the
-// PR #18 FT601 PHY. NEVER RD: host IN only. ALWAYS_DRIVE so the 4 KiB
-// write bursts stay on the proven TX_ONLY pad path (OBUF, Lucid
-// DATA-before-WR). WR deasserts when TXE (PHY can_wr).
+// Stream packed 8-bit LA samples through two independent 4 KiB FIFO36
+// banks, then the PR #18 FT601 PHY. NEVER RD: host IN only. ALWAYS_DRIVE
+// so the 4 KiB write bursts stay on the proven TX_ONLY pad path (OBUF,
+// Lucid DATA-before-WR). WR deasserts when TXE (PHY can_wr).
 //
 // 8 ch / 200 MS/s = 50 Mword/s USB: one packed word every 2 ft_clk when
-// the ping-pong has room. Sampler enable is wr_ready && rate_div, not
-// PHY tx_ready / TXE. FIFO36 owns ADDRB so TXE only pops the dump word.
+// the write bank has room. Sampler enable is wr_ready && rate_div, not
+// PHY tx_ready / TXE. Ping-pong dumps a *full* bank of 1024 at 1/ft_clk
+// (WR held). Do not gate tx_valid on a dump_q/FULL FSM — that was the
+// live 0-byte IN / ReadPipeAsync hang. TXE only pops the dump word.
 module la_capture_core #(
     parameter [1:0] SOURCE = 2'd0
 ) (
@@ -39,8 +41,8 @@ module la_capture_core #(
     wire        rx_valid;
 
     // 100 MHz ft_clk, one 32-bit word every 2 clocks = 50 Mword/s =
-    // 200 MS/s at 4 samples/word. Freeze the divider when the FIFO is
-    // full so a later wr_ready does not glitch two enables in a row.
+    // 200 MS/s at 4 samples/word. Freeze the divider when the write
+    // bank is full so a later wr_ready does not glitch two enables.
     reg rate_div;
     always @(posedge ft_clk) begin
         if (rst)
@@ -51,57 +53,10 @@ module la_capture_core #(
 
     wire pat_en = wr_ready && rate_div;
 
-    // Hold PHY tx_valid until a full 4 KiB bank is queued, then dump
-    // 1024 words with WR held. 50 Mword/s fill vs 100 MHz dump would
-    // otherwise empty the FWFT mid-burst (ST_WRITE → IDLE bubbles).
-    reg        dumping;
-    reg [9:0]  wr_n;
-    reg [9:0]  beat;
-    reg        wr_bank;
-    reg        rd_bank;
-    reg [1:0]  filled;
-
-    wire push     = pat_en && wr_ready;
-    wire pop      = dumping && pp_valid && phy_ready;
-    wire tx_valid = dumping && pp_valid;
-
-    always @(posedge ft_clk) begin
-        if (rst) begin
-            dumping <= 1'b0;
-            wr_n    <= 10'd0;
-            beat    <= 10'd0;
-            wr_bank <= 1'b0;
-            rd_bank <= 1'b0;
-            filled  <= 2'b00;
-        end else begin
-            if (push) begin
-                if (wr_n == 10'd1023) begin
-                    wr_n              <= 10'd0;
-                    filled[wr_bank]   <= 1'b1;
-                    wr_bank           <= ~wr_bank;
-                end else
-                    wr_n <= wr_n + 10'd1;
-            end
-            if (!dumping) begin
-                beat <= 10'd0;
-                if (filled[rd_bank] && pp_valid)
-                    dumping <= 1'b1;
-            end else if (pop) begin
-                if (beat == 10'd1023) begin
-                    dumping           <= 1'b0;
-                    filled[rd_bank]   <= 1'b0;
-                    rd_bank           <= ~rd_bank;
-                    beat              <= 10'd0;
-                end else
-                    beat <= beat + 10'd1;
-            end
-        end
-    end
-
     assign source_sel = SOURCE;
     assign samp_word  = {s3, s2, s1, s0};
     assign fifo_empty = ~pp_valid;
-    assign tx_active  = dump_active || dumping;
+    assign tx_active  = dump_active;
 
     la_pattern #(
         .SOURCE (SOURCE)
@@ -126,7 +81,7 @@ module la_capture_core #(
         .tx_data         (pp_data),
         .tx_valid        (pp_valid),
         .tx_last         (),
-        .tx_ready        (dumping && phy_ready),
+        .tx_ready        (phy_ready),
         .overflow_sticky (overflow_sticky),
         .dump_active     (dump_active),
         .banks_full      ()
@@ -151,7 +106,7 @@ module la_capture_core #(
         .rx_ready (1'b0),
         .tx_data  (pp_data),
         .tx_be    (4'hF),
-        .tx_valid (tx_valid),
+        .tx_valid (pp_valid),
         .tx_ready (phy_ready)
     );
 

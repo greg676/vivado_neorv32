@@ -1,6 +1,7 @@
 # Recreates the Au V2 LA capture bitstream (xc7a35t + Ft+ V2).
 # Same PR #18 PHY as loopback. No NeoRV32. SRAM only (do not --write-flash).
-# 8 ch / 200 MS/s packed wrapping counter = 50 Mword/s USB, 4 KiB ping-pong.
+# 8 ch / 200 MS/s packed wrapping counter = 50 Mword/s USB.
+# Two independent 4 KiB FIFO36 banks: fill A, dump A with WR held, fill B.
 #
 # From platforms/alchitry-au-v2:
 #   vivado -mode batch -source tcl/rebuild_la_capture.tcl

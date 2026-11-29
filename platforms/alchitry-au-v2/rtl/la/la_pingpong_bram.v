@@ -1,10 +1,11 @@
 `timescale 1ns / 1ps
-// Two 4 KiB banks as one 8 KiB FWFT FIFO in front of the PR #18 PHY.
-// Sampler enable is wr_ready (occupancy), never TXE.
+// Two independent 4 KiB FIFO36 banks (not a cascaded 8 KiB FWFT).
+// Fill bank A to 1024 (write count, never FULL/TXE), then dump A at
+// 1 word/ft_clk with WR held while filling B. Silicon note from #22:
+// tx_valid=dump_q gated on full[sel] NBA → 0-byte IN. Do not wait on
+// TXE or FULL to *start* a dump. TXE only pops (rd_en).
 //
-// Synth: two FIFO36E1 FWFT cascaded (1024x32 each). Icarus: behavioral
-// dual-BRAM with the same ports. Live TXE only pops the dump word; ADDRB
-// lives inside the FIFO primitive.
+// Sampler wr_ready is occupancy of the write bank, never PHY TXE.
 module la_pingpong_bram #(
     parameter integer WORDS = 1024
 ) (
@@ -25,160 +26,84 @@ module la_pingpong_bram #(
     output wire [1:0]  banks_full
 );
 
-`ifdef ICARUS
-    localparam integer DEPTH = WORDS * 2;
-
-    (* ram_style = "block" *) reg [31:0] bank0 [0:WORDS-1];
-    (* ram_style = "block" *) reg [31:0] bank1 [0:WORDS-1];
-
-    reg [10:0] wa;
-    reg [10:0] ra;
-    reg [11:0] used;
-    reg [11:0] mem_used;
-    reg        s1_v, s2_v;
-    reg [31:0] s1, s2;
-    reg [31:0] rd0, rd1;
-    reg        rsel;
-    reg        issue_d;
+    reg        wr_bank;
+    reg        rd_bank;
+    reg [9:0]  wr_n;
     reg [9:0]  beat;
+    reg [1:0]  filled;
 
-    wire        push     = wr_valid && wr_ready;
-    wire        pop      = s2_v && tx_ready;
-    wire        take2    = !s2_v || pop;
-    wire        s1_room  = ((!s1_v && !issue_d) || take2);
-    wire        issue    = (mem_used != 12'd0) && s1_room;
-    wire        s1_load  = issue_d && (!take2 || s1_v);
-    wire        s2_from1 = take2 && s1_v;
-    wire        s2_bypass= take2 && !s1_v && issue_d;
-    wire [31:0] ram_q    = rsel ? rd1 : rd0;
+    wire        full0, full1, empty0, empty1;
+    wire [31:0] dout0, dout1;
 
-    assign wr_ready    = (used != DEPTH[11:0]);
-    assign banks_full  = {used >= WORDS[11:0], used == DEPTH[11:0]};
-    assign dump_active = s2_v || s1_v;
-    assign tx_valid    = s2_v;
-    assign tx_data     = s2;
-    assign tx_last     = s2_v && (beat == 10'd1023);
+    wire wr_full  = wr_bank ? full1  : full0;
+    wire rd_empty = rd_bank ? empty1 : empty0;
 
-    always @(posedge clk) begin
-        if (push && (wa[10] == 1'b0))
-            bank0[wa[9:0]] <= wr_data;
-        rd0 <= bank0[ra[9:0]];
-    end
-
-    always @(posedge clk) begin
-        if (push && (wa[10] == 1'b1))
-            bank1[wa[9:0]] <= wr_data;
-        rd1 <= bank1[ra[9:0]];
-    end
-
-    always @(posedge clk) begin
-        if (rst) begin
-            wa              <= 11'd0;
-            ra              <= 11'd0;
-            used            <= 12'd0;
-            mem_used        <= 12'd0;
-            s1_v            <= 1'b0;
-            s2_v            <= 1'b0;
-            s1              <= 32'd0;
-            s2              <= 32'd0;
-            rsel            <= 1'b0;
-            issue_d         <= 1'b0;
-            beat            <= 10'd0;
-            overflow_sticky <= 1'b0;
-        end else begin
-            if (wr_valid && !wr_ready && s2_v)
-                overflow_sticky <= 1'b1;
-
-            if (push)
-                wa <= wa + 11'd1;
-
-            case ({push, pop})
-                2'b10: used <= used + 12'd1;
-                2'b01: used <= used - 12'd1;
-                default: ;
-            endcase
-
-            if (push && !issue)
-                mem_used <= mem_used + 12'd1;
-            else if (!push && issue && (mem_used != 12'd0))
-                mem_used <= mem_used - 12'd1;
-
-            rsel    <= ra[10];
-            issue_d <= issue;
-            if (issue && (mem_used != 12'd0))
-                ra <= ra + 11'd1;
-
-            if (s1_load)
-                s1 <= ram_q;
-
-            if (s2_from1) begin
-                s2   <= s1;
-                s2_v <= 1'b1;
-            end else if (s2_bypass) begin
-                s2   <= ram_q;
-                s2_v <= 1'b1;
-            end else if (take2) begin
-                s2_v <= 1'b0;
-            end
-
-            if (s1_load)
-                s1_v <= 1'b1;
-            else if (take2)
-                s1_v <= 1'b0;
-
-            if (pop)
-                beat <= beat + 10'd1;
-        end
-    end
-`else
-    wire        full0, empty0, full1, empty1;
-    wire [31:0] mid;
-    wire        push = wr_valid && !full0;
-    wire        xfer = !empty0 && !full1;
-    wire        pop  = !empty1 && tx_ready;
-    reg  [9:0]  beat;
-
-    assign wr_ready    = !full0;
-    assign tx_valid    = !empty1;
-    assign dump_active = !empty1 || !empty0;
-    assign banks_full  = {full0 || full1, full0 && full1};
+    assign wr_ready    = !filled[wr_bank] && !wr_full;
+    assign tx_valid    = filled[rd_bank] && !rd_empty;
+    assign tx_data     = rd_bank ? dout1 : dout0;
     assign tx_last     = tx_valid && (beat == 10'd1023);
+    assign dump_active = filled[rd_bank];
+    assign banks_full  = filled;
 
-    la_fifo36_fwft u_f0 (
+    wire push = wr_valid && wr_ready;
+    wire pop  = tx_valid && tx_ready;
+
+    la_fifo36_fwft u_b0 (
         .wr_clk (clk),
         .rd_clk (clk),
         .rst    (rst),
         .din    (wr_data),
-        .wr_en  (push),
+        .wr_en  (push && (wr_bank == 1'b0)),
         .full   (full0),
-        .dout   (mid),
-        .rd_en  (xfer),
+        .dout   (dout0),
+        .rd_en  (pop && (rd_bank == 1'b0)),
         .empty  (empty0)
     );
 
-    la_fifo36_fwft u_f1 (
+    la_fifo36_fwft u_b1 (
         .wr_clk (clk),
         .rd_clk (clk),
         .rst    (rst),
-        .din    (mid),
-        .wr_en  (xfer),
+        .din    (wr_data),
+        .wr_en  (push && (wr_bank == 1'b1)),
         .full   (full1),
-        .dout   (tx_data),
-        .rd_en  (pop),
+        .dout   (dout1),
+        .rd_en  (pop && (rd_bank == 1'b1)),
         .empty  (empty1)
     );
 
     always @(posedge clk) begin
         if (rst) begin
-            overflow_sticky <= 1'b0;
+            wr_bank         <= 1'b0;
+            rd_bank         <= 1'b0;
+            wr_n            <= 10'd0;
             beat            <= 10'd0;
+            filled          <= 2'b00;
+            overflow_sticky <= 1'b0;
         end else begin
-            if (wr_valid && full0 && !empty1)
+            // 1-cycle dump latency at 1:1 fill can refuse a write while
+            // the other bank is still popping — not a stuck overflow.
+            if (wr_valid && !wr_ready && !pop)
                 overflow_sticky <= 1'b1;
-            if (pop)
-                beat <= beat + 10'd1;
+
+            if (push) begin
+                if (wr_n == 10'd1023) begin
+                    wr_n            <= 10'd0;
+                    filled[wr_bank] <= 1'b1;
+                    wr_bank         <= ~wr_bank;
+                end else
+                    wr_n <= wr_n + 10'd1;
+            end
+
+            if (pop) begin
+                if (beat == 10'd1023) begin
+                    beat            <= 10'd0;
+                    filled[rd_bank] <= 1'b0;
+                    rd_bank         <= ~rd_bank;
+                end else
+                    beat <= beat + 10'd1;
+            end
         end
     end
-`endif
 
 endmodule

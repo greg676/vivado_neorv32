@@ -54,8 +54,9 @@ module tb_la_capture_data;
         repeat (8) @(posedge ft_clk);
         rst <= 1'b0;
         i = 0;
-        // 50 Mword/s fill: 2 ft_clk per packed word, plus 4 KiB dump.
-        while (i < (WANT * 8 + 256) && got_n < WANT) begin
+        // 50 Mword/s fill: 2 ft_clk per packed word, plus 4 KiB dump
+        // (fill A, dump A, fill B). Extra slack for IDLE between banks.
+        while (i < (WANT * 8 + 4096) && got_n < WANT) begin
             @(posedge ft_clk);
             i = i + 1;
             if (rst) begin

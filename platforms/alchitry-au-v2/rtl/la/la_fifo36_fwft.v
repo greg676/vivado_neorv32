@@ -16,6 +16,38 @@ module la_fifo36_fwft (
     output wire        empty
 );
 
+`ifdef ICARUS
+    // Pointer FWFT: same-clock push+pop is safe (NBA). Depth 1024.
+    reg [31:0] mem [0:1023];
+    reg [10:0] wptr;
+    reg [10:0] rptr;
+
+    wire [10:0] wptr_n = wptr + 11'd1;
+    wire [10:0] rptr_n = rptr + 11'd1;
+
+    assign full  = (wptr[10] != rptr[10]) && (wptr[9:0] == rptr[9:0]);
+    assign empty = (wptr == rptr);
+    assign dout  = mem[rptr[9:0]];
+
+    wire push = wr_en && !full;
+    wire pop  = rd_en && !empty;
+
+    always @(posedge wr_clk) begin
+        if (rst)
+            wptr <= 11'd0;
+        else if (push) begin
+            mem[wptr[9:0]] <= din;
+            wptr           <= wptr_n;
+        end
+    end
+
+    always @(posedge rd_clk) begin
+        if (rst)
+            rptr <= 11'd0;
+        else if (pop)
+            rptr <= rptr_n;
+    end
+`else
     wire [63:0] do64;
     wire        empty_i;
     wire        full_i;
@@ -63,5 +95,6 @@ module la_fifo36_fwft (
         .INJECTDBITERR  (1'b0),
         .INJECTSBITERR  (1'b0)
     );
+`endif
 
 endmodule

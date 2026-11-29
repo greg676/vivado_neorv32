@@ -280,7 +280,7 @@ ipx::add_file bd/bd.tcl [ipx::get_file_groups xilinx_blockdiagramautomation -of_
 #   CONFIG.PRIM_IN_FREQ 100.000  CONFIG.PRIMITIVE MMCM
 
 set_property previous_version_for_upgrade greg676:user:pvla:1.0 [ipx::current_core]
-set_property core_revision 7 [ipx::current_core]
+set_property core_revision 8 [ipx::current_core]
 
 ipx::create_xgui_files [ipx::current_core]
 ipx::update_checksums [ipx::current_core]
