@@ -9,6 +9,12 @@ if grep -q 'export SIGROKDECODE_DIR="$HERE/overlay/decoders"' "$WRAP"; then
 	echo "FAIL: SIGROKDECODE_DIR must not be overlay/decoders alone" >&2
 	exit 1
 fi
+exec_line=$(grep -E '^exec pulseview' "$WRAP")
+if [ "$exec_line" != 'exec pulseview "$@"' ]; then
+	echo "FAIL: pulseview-pvla must exec pulseview with caller args only (no -s / session)" >&2
+	echo "got: $exec_line" >&2
+	exit 1
+fi
 grep -q 'pvla-decoder-path.sh' "$WRAP"
 grep -q '/usr/share/libsigrokdecode/decoders' "$HELPER"
 grep -q 'uart' "$HELPER"

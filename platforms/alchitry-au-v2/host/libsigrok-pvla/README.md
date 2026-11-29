@@ -28,19 +28,17 @@ Connect → Step 1 **PVLA Alchitry Au V2 Ft+ (pvla)** → USB → Scan.
 
 The FPGA stream is 8-bit packed samples on **D0–D7** (1 byte/sample). Stock PulseView **0.4.2 Parallel** turns that bus into hex annotations. UART is the wrong decoder.
 
-After Connect → Scan (or after a capture):
+After Connect → Scan (or after a capture), use the stock **Add decoder** popup:
 
 1. **Add decoder** → search **Parallel** (not UART) → add it.
 2. Probe names already match: Parallel **D0–D7** auto-assign to channels D0–D7. Leave **CLK** as `-` (sample on any data change).
 3. Zoom the **Items** row: `00`, `01`, `02`, … is the packed counter in hex.
 
-To also show decimal, stack **PVLA counter** on that Parallel row (decimal + `0xNN`). `pulseview-pvla` **prepends** `overlay/decoders` onto the stock libsigrokdecode dir so **UART / I2C / SPI / Parallel** stay listed. Do not set `SIGROKDECODE_DIR` to the overlay alone.
+Launch is stock PulseView: **Add decoder** lists UART / I2C / SPI / Parallel. `pulseview-pvla` does **not** pass `-s` and does **not** auto-apply `pvla-parallel.pvs` or **PVLA counter**. Combined `SIGROKDECODE_DIR` prepends `overlay/decoders` onto the stock dir so those PDs stay listed. Do not set `SIGROKDECODE_DIR` to the overlay alone.
 
-Or restore the session default after Connect:
+Optional (not launch default): stack **PVLA counter** on Parallel for decimal + `0xNN`, or **File → Restore session setup** → `session/pvla-parallel.pvs`.
 
-**File → Restore session setup** → `session/pvla-parallel.pvs`
-
-Offline check (no hardware):
+Offline check (no hardware; this is the only `-s` example):
 
 ```bash
 ./pulseview-pvla -i session/counter.sr -s session/pvla-parallel.pvs
