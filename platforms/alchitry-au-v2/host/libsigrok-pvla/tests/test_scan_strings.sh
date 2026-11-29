@@ -26,8 +26,10 @@ if grep -E -q 'PVLA_FT_OPEN_BY_INDEX[[:space:]]+1([^0-9x]|$)' "$PROTO_C"; then
 	echo "FAIL: PVLA_FT_OPEN_BY_INDEX must be 0x00000010, not 1" >&2
 	exit 1
 fi
-grep -q 'PVLA_D3XX_CHUNK_MIN' "$PROTO_H"
-grep -q '256u \* 1024u' "$PROTO_H"
+if grep -q 'PVLA_D3XX_CHUNK_MIN' "$PROTO_H"; then
+	echo "FAIL: D3XX stream must be 4 KiB FPGA burst, not 256 KiB clamp" >&2
+	exit 1
+fi
 grep -q 'FT_SetTransferParams' "$PROTO_C"
 grep -q 'typedef unsigned int pvla_ft_bool' "$PROTO_C"
 if grep -q 'uint8_t fNonThreadSafeTransfer' "$PROTO_C"; then
@@ -69,6 +71,14 @@ if ! awk '/^SR_PRIV int pvla_acquisition_stop\(/,/^}/' "$PROTO_C" | grep -q 'd3x
 fi
 if awk '/^SR_PRIV void pvla_abort_acquisition\(/,/^}/' "$PROTO_C" | grep -q 'AbortPipe('; then
 	echo "FAIL: abort_acquisition must not AbortPipe" >&2
+	exit 1
+fi
+if awk '/^static int d3xx_poll\(/,/^static int usb_xfer_index/' "$PROTO_C" | grep -q 'AbortPipe'; then
+	echo "FAIL: d3xx_poll must not AbortPipe" >&2
+	exit 1
+fi
+if ! awk '/^static void d3xx_release\(/,/^static void d3xx_finish/' "$PROTO_C" | grep -q 'AbortPipe'; then
+	echo "FAIL: d3xx_release must AbortPipe leftover URBs after drain" >&2
 	exit 1
 fi
 PVS="$ROOT/session/pvla-parallel.pvs"

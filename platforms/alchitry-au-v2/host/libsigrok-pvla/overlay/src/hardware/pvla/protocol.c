@@ -107,15 +107,6 @@ struct pvla_xfer_conf {
 	pvla_ft_bool fKeepDeviceSideBufferAfterReopen;
 };
 
-static unsigned pvla_d3xx_chunk(unsigned want)
-{
-	if (want < PVLA_D3XX_CHUNK_MIN)
-		want = PVLA_D3XX_CHUNK_MIN;
-	if (want > PVLA_D3XX_CHUNK_MAX)
-		want = PVLA_D3XX_CHUNK_MAX;
-	return want;
-}
-
 static struct pvla_d3xx_api d3xx_shared;
 static int d3xx_tried;
 
@@ -299,6 +290,12 @@ static void d3xx_release(struct pvla_d3xx *d)
 	if (!d)
 		return;
 	d3xx_drain(d);
+	/* Hung 256 KiB URBs never complete after a 4 KiB FPGA dump. After poll. */
+	if (d3xx_any_active(d) && d->handle && d->api.AbortPipe) {
+		sr_info("D3XX URBs still inflight after drain; AbortPipe then Close.");
+		d->api.AbortPipe(d->handle, PVLA_PIPE_IN);
+		d3xx_drain(d);
+	}
 	if (d->stream_on && d->handle && d->api.ClearStreamPipe) {
 		d->api.ClearStreamPipe(d->handle, 0, 1, 0);
 		d->api.ClearStreamPipe(d->handle, 0, 0, PVLA_PIPE_IN);
@@ -337,10 +334,10 @@ static int d3xx_set_transfer_params(struct pvla_d3xx_api *api)
 	conf.pipe[0].fNonThreadSafeTransfer = 1;
 	conf.pipe[0].bURBCount = 8;
 	conf.pipe[0].wURBBufferCount = 16;
-	conf.pipe[0].dwURBBufferSize = PVLA_D3XX_CHUNK_MAX;
+	conf.pipe[0].dwURBBufferSize = PVLA_CHUNK_BYTES;
 	conf.pipe[1].fNonThreadSafeTransfer = 1;
 	sr_info("FT_SetTransferParams before FT_Create, conf %zu bytes, URB %u.",
-		sizeof(conf), PVLA_D3XX_CHUNK_MAX);
+		sizeof(conf), PVLA_CHUNK_BYTES);
 	st = api->SetTransferParams(&conf, 0);
 	if (st != PVLA_FT_OK) {
 		sr_err("FT_SetTransferParams fifo 0 status %u.", (unsigned)st);
@@ -369,7 +366,7 @@ static int d3xx_open(const struct sr_dev_inst *sdi)
 
 	d = g_malloc0(sizeof(*d));
 	d->api = d3xx_shared;
-	d->chunk_bytes = pvla_d3xx_chunk(PVLA_CHUNK_BYTES);
+	d->chunk_bytes = PVLA_CHUNK_BYTES;
 	if (d3xx_set_transfer_params(&d->api) != SR_OK) {
 		g_free(d);
 		return SR_ERR;

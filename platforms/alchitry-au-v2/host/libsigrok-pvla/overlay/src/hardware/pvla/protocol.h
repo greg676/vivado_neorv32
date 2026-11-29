@@ -37,9 +37,7 @@
 #define PVLA_USB_IFACE_COMM		0
 #define PVLA_USB_IFACE_DATA		1
 #define PVLA_NUM_CHANNELS		8
-#define PVLA_CHUNK_BYTES		4096	/* FPGA 4 KiB TX burst (libusb) */
-#define PVLA_D3XX_CHUNK_MIN		(256u * 1024u)
-#define PVLA_D3XX_CHUNK_MAX		(1024u * 1024u)
+#define PVLA_CHUNK_BYTES		4096	/* FPGA 1024-word / 4 KiB TX burst */
 #define PVLA_NFLIGHT			4
 #define PVLA_DEFAULT_SAMPLERATE		SR_MHZ(200)
 #define PVLA_OV_BYTES			256
