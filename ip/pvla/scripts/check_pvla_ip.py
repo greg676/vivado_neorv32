@@ -114,6 +114,7 @@ def main() -> int:
     must_exist(AU / "tcl" / "pvla_bd_example.tcl")
     must_exist(AU / "rtl" / "ft601" / "ft601_sync_fifo.v")
     must_exist(AU / "rtl" / "ft601" / "ft601_reset.v")
+    must_exist(AU / "rtl" / "la" / "la_fifo36_fwft.v")
 
     phy = (AU / "rtl" / "ft601" / "ft601_sync_fifo.v").read_text()
     if "ALWAYS_DRIVE" not in phy:
@@ -191,6 +192,14 @@ def main() -> int:
         err("pvla_capture.v must keep RX unused (rx_ready=0) for TX-only host IN")
     if "TX_BURST_WORDS" not in cap:
         err("pvla_capture.v must set TX_BURST_WORDS (4 KiB bursts)")
+    if "la_fifo36_fwft" not in cap:
+        err("pvla_capture.v must dump through FIFO36 FWFT (not inferred dual-BRAM skip-4)")
+    if ".clk          (samp_clk)" not in cap:
+        err("pvla_capture.v packers must share samp_clk with the source (no clk200 CDC)")
+    if "pack_ready &&" not in cap:
+        err("pvla_capture.v must gate the wrapping counter on pack_ready")
+    if "burst_mem" in cap:
+        err("pvla_capture.v must not use inferred burst_mem ping-pong (live skip-4)")
     if "ft601_fwft_fifo" in cap:
         err("pvla_capture.v must not use the old echo FWFT starve path")
     if "la_capture_ctrl" in cap:
@@ -216,6 +225,7 @@ def main() -> int:
         "ftplus_ft601_au_v2.xdc",
         "xgui/pvla_v1_0.tcl", "SCOPED_TO_REF",
         "alchitry-au-v2/rtl/ft601/ft601_sync_fifo.v",
+        "alchitry-au-v2/rtl/la/la_fifo36_fwft.v",
         "hdl/pvla_word_packer.v", "hdl/pvla_clk_wiz.v", "hdl/pvla_internal_src.v",
         "4 ch (8 samples/word)", "IOBUF 245",
         "400 MS/s (4ch)", "200 MS/s (8ch)", "100 MS/s (16ch)",

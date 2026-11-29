@@ -1,9 +1,10 @@
 `timescale 1ns / 1ps
-// Four consecutive 8-bit samples per clock, advanced only when enable
-// (PHY tx_ready). That keeps every 4 KiB FT601 write full — the packer
-// never starves WR mid-burst.
+// Four consecutive 8-bit samples per USB word. Advance only when enable
+// (ping-pong wr_ready AND the 50 Mword/s rate tick). Never PHY tx_ready /
+// TXE — that double-stepped n (+8 per committed word) and was the live
+// skip-4 (38-3b missing, D2 stuck).
 //
-// SOURCE 0 : wrapping 8-bit counter
+// SOURCE 0 : wrapping 8-bit counter  00 01 02 03 …
 // SOURCE 1 : walking-one (0x01, 0x02, ..., 0x80)
 module la_pattern #(
     parameter [1:0] SOURCE = 2'd0

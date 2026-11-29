@@ -8,8 +8,9 @@
 // C_PHY=1 STREAM — 32-bit AXI-Stream master
 //
 // One sample per samp_clk/C_SAMPLE_DIV. N samples fill one 32-bit USB word.
-// Packed words land in two 1024-word BRAM banks so ST_WRITE never sees a
-// short burst (FT601 245 ping-pong commits USB IN on 4 KiB).
+// Packed words land in two FIFO36E1 FWFT banks (8 KiB) so ST_WRITE never
+// sees a short burst (FT601 245 ping-pong commits USB IN on 4 KiB).
+// FIFO36 owns ADDRB: a fabric read pointer plus TXE was the live skip-4.
 //
 // Does not touch DDR3 / MIG / NeoRV32.
 module pvla_capture #(
@@ -140,13 +141,20 @@ module pvla_capture #(
     wire [C_NUM_CH-1:0] int_sample;
     wire                int_valid;
     wire                ext_ce = armed_r && div_tick;
+    // Declared before u_src so the wrapping counter only ticks when the
+    // active packer will take the sample (no skip-4 on USB backpressure).
+    wire                pack4_ready, pack8_ready, pack16_ready;
+    wire                pack_ready = (C_NUM_CH == 4)  ? pack4_ready :
+                                     (C_NUM_CH == 16) ? pack16_ready :
+                                                        pack8_ready;
 
     pvla_internal_src #(
         .C_NUM_CH (C_NUM_CH)
     ) u_src (
         .clk          (samp_clk),
         .rst          (samp_rst || !armed_r),
-        .ce           (ext_ce && (C_INPUT_PATH == 0) && (src_eff != SRC_PROBE)),
+        .ce           (ext_ce && pack_ready && (C_INPUT_PATH == 0)
+                       && (src_eff != SRC_PROBE)),
         .src          (src_eff),
         .probe_i      (probe_i),
         .sample_o     (int_sample),
@@ -173,20 +181,16 @@ module pvla_capture #(
     wire                sample_v = int_valid | probe_v;
 
     // ── three packers always live; mux by C_NUM_CH ────────────────
-    // 4ch clocks a nibble into the 32-bit shift @ 400 MHz.
-    // 8ch clocks a byte  @ 200 MHz. 16ch clocks a halfword @ 100 MHz.
-    // External sample_clk (C_SAMPLE_CLK_SRC=1) drives all three.
-    wire p4_clk  = (C_SAMPLE_CLK_SRC != 0) ? samp_clk : clk400;
-    wire p8_clk  = (C_SAMPLE_CLK_SRC != 0) ? samp_clk : clk200;
-    wire p16_clk = (C_SAMPLE_CLK_SRC != 0) ? samp_clk : clk100;
-
-    (* ASYNC_REG = "TRUE" *) reg [1:0] lock4, lock8, lock16;
-    always @(posedge p4_clk)  lock4  <= {lock4[0],  mmcm_locked};
-    always @(posedge p8_clk)  lock8  <= {lock8[0],  mmcm_locked};
-    always @(posedge p16_clk) lock16 <= {lock16[0], mmcm_locked};
-    wire rst4  = (C_NUM_CH == 4)  ? (samp_rst | ~lock4[1])  : ~lock4[1];
-    wire rst8  = (C_NUM_CH == 8)  ? (samp_rst | ~lock8[1])  : ~lock8[1];
-    wire rst16 = (C_NUM_CH == 16) ? (samp_rst | ~lock16[1]) : ~lock16[1];
+    // All three share samp_clk (BUFGMUX 400/200/100 for 4/8/16) with the
+    // source and FIFO write. A separate clk200 BUFG vs samp_clk BUFGMUX
+    // was a 2:1 valid CDC — live host bytes skipped 38-3b / D2 stuck.
+    (* keep = "true" *) wire unused_mmcm_clk = clk100 | clk200 | clk400;
+    (* ASYNC_REG = "TRUE" *) reg [1:0] lock_s;
+    always @(posedge samp_clk) lock_s <= {lock_s[0], mmcm_locked};
+    wire pack_rst = samp_rst | ~lock_s[1];
+    wire rst4  = pack_rst;
+    wire rst8  = pack_rst;
+    wire rst16 = pack_rst;
 
     wire [15:0] sample16;
     generate
@@ -198,13 +202,12 @@ module pvla_capture #(
     endgenerate
 
     wire        packed_ready;
-    wire        pack4_ready, pack8_ready, pack16_ready;
     (* keep = "true" *) wire [31:0] pack4_word, pack8_word, pack16_word;
     wire        pack4_valid, pack8_valid, pack16_valid;
 
     (* DONT_TOUCH = "TRUE", keep_hierarchy = "yes" *)
     pvla_word_packer #(.C_NUM_CH(4)) u_pack4 (
-        .clk          (p4_clk),
+        .clk          (samp_clk),
         .rst          (rst4),
         .arm          (armed_r && (C_NUM_CH == 4)),
         .sample_i     (sample16[3:0]),
@@ -217,7 +220,7 @@ module pvla_capture #(
 
     (* DONT_TOUCH = "TRUE", keep_hierarchy = "yes" *)
     pvla_word_packer #(.C_NUM_CH(8)) u_pack8 (
-        .clk          (p8_clk),
+        .clk          (samp_clk),
         .rst          (rst8),
         .arm          (armed_r && (C_NUM_CH == 8)),
         .sample_i     (sample16[7:0]),
@@ -230,7 +233,7 @@ module pvla_capture #(
 
     (* DONT_TOUCH = "TRUE", keep_hierarchy = "yes" *)
     pvla_word_packer #(.C_NUM_CH(16)) u_pack16 (
-        .clk          (p16_clk),
+        .clk          (samp_clk),
         .rst          (rst16),
         .arm          (armed_r && (C_NUM_CH == 16)),
         .sample_i     (sample16[15:0]),
@@ -242,65 +245,55 @@ module pvla_capture #(
     );
 
     // Width case: one USB word from the selected packer. Others stay idle.
+    // pack_ready is muxed above (gates the wrapping counter).
     reg [31:0] packed_word;
     reg        packed_valid;
-    reg        pack_ready;
     always @(*) begin
         case (C_NUM_CH)
             4: begin
                 packed_word  = pack4_word;
                 packed_valid = pack4_valid;
-                pack_ready   = pack4_ready;
             end
             16: begin
                 packed_word  = pack16_word;
                 packed_valid = pack16_valid;
-                pack_ready   = pack16_ready;
             end
             default: begin
                 packed_word  = pack8_word;
                 packed_valid = pack8_valid;
-                pack_ready   = pack8_ready;
             end
         endcase
     end
 
-    // ── 4 KiB ping-pong: write samp_clk, dump cap_clk ────────────
-    (* ram_style = "block" *) reg [31:0] burst_mem [0:2047];
+    // ── 4 KiB ping-pong: FIFO36 FWFT, write samp_clk, dump cap_clk ─
+    // Inferred dual-BRAM over-advanced ADDRB on TXE (live skip-4,
+    // +8 sample index). FIFO36 owns the address. f0 is same-clock on
+    // samp_clk; f1 crosses to ft_clk. TXE only pops the dump word.
+    wire        full0, empty0, full1, empty1;
+    wire [31:0] fifo_mid;
+    wire [31:0] tx_data;
+    wire        tx_ready;
+    wire        push = packed_valid && !full0;
+    wire        xfer = !empty0 && !full1;
+    reg         dumping;
+    reg [9:0]   wr_n;
+    reg [9:0]   beat;
+    reg         wr_bank;
+    reg         rd_bank;
+    reg [1:0]   wr_fill_tog;
+    reg [1:0]   rd_done_tog;
+    (* ASYNC_REG = "TRUE" *) reg [1:0] fill_c1, fill_c2;
+    wire        bank_ready = (fill_c2[rd_bank] != rd_done_tog[rd_bank]);
+    wire        pop        = dumping && !empty1 && tx_ready;
 
-    reg        wr_bank;
-    reg [9:0]  wr_n;
-    reg [1:0]  wr_fill_tog;
-    reg        rd_bank;
-    reg [9:0]  rd_n;
-    reg [1:0]  rd_empty_tog;
-    reg        dumping;
-    reg        dump_load;
-    reg [31:0] rd_q;
-    (* ASYNC_REG = "TRUE" *) reg [1:0] rd_empty_s1, rd_empty_s2;
-    (* ASYNC_REG = "TRUE" *) reg [1:0] wr_fill_c1, wr_fill_c2;
-    wire [1:0] rd_empty_w = rd_empty_s2;
-    wire       wr_full    = (wr_fill_tog[wr_bank] != rd_empty_w[wr_bank]);
-
-    assign packed_ready = !wr_full;
+    assign packed_ready = !full0;
 
     always @(posedge samp_clk) begin
         if (samp_rst) begin
-            rd_empty_s1 <= 2'b00;
-            rd_empty_s2 <= 2'b00;
-        end else begin
-            rd_empty_s1 <= rd_empty_tog;
-            rd_empty_s2 <= rd_empty_s1;
-        end
-    end
-
-    always @(posedge samp_clk) begin
-        if (samp_rst || (cmd_valid && (cmd_data[CMD_ABRT] || cmd_data[CMD_ARM]))) begin
-            wr_bank      <= 1'b0;
             wr_n         <= 10'd0;
+            wr_bank      <= 1'b0;
             wr_fill_tog  <= 2'b00;
-        end else if (packed_valid && packed_ready) begin
-            burst_mem[{wr_bank, wr_n}] <= packed_word;
+        end else if (push) begin
             if (wr_n == 10'd1023) begin
                 wr_n                  <= 10'd0;
                 wr_fill_tog[wr_bank]  <= ~wr_fill_tog[wr_bank];
@@ -310,44 +303,60 @@ module pvla_capture #(
         end
     end
 
-    wire       rd_full = (wr_fill_c2[rd_bank] != rd_empty_tog[rd_bank]);
-    wire       tx_ready;
+    la_fifo36_fwft u_f0 (
+        .wr_clk (samp_clk),
+        .rd_clk (samp_clk),
+        .rst    (samp_rst),
+        .din    (packed_word),
+        .wr_en  (push),
+        .full   (full0),
+        .dout   (fifo_mid),
+        .rd_en  (xfer),
+        .empty  (empty0)
+    );
+
+    la_fifo36_fwft u_f1 (
+        .wr_clk (samp_clk),
+        .rd_clk (cap_clk),
+        .rst    (cap_rst),
+        .din    (fifo_mid),
+        .wr_en  (xfer),
+        .full   (full1),
+        .dout   (tx_data),
+        .rd_en  (pop),
+        .empty  (empty1)
+    );
 
     always @(posedge cap_clk) begin
         if (cap_rst) begin
-            wr_fill_c1 <= 2'b00;
-            wr_fill_c2 <= 2'b00;
-            rd_q       <= 32'h0;
+            fill_c1     <= 2'b00;
+            fill_c2     <= 2'b00;
+            dumping     <= 1'b0;
+            beat        <= 10'd0;
+            rd_bank     <= 1'b0;
+            rd_done_tog <= 2'b00;
         end else begin
-            wr_fill_c1 <= wr_fill_tog;
-            wr_fill_c2 <= wr_fill_c1;
-            rd_q       <= burst_mem[{rd_bank, rd_n}];
+            fill_c1 <= wr_fill_tog;
+            fill_c2 <= fill_c1;
+            if (!dumping) begin
+                beat <= 10'd0;
+                if (bank_ready && !empty1)
+                    dumping <= 1'b1;
+            end else if (pop) begin
+                if (beat == 10'd1023) begin
+                    dumping               <= 1'b0;
+                    rd_done_tog[rd_bank]  <= ~rd_done_tog[rd_bank];
+                    rd_bank               <= ~rd_bank;
+                    beat                  <= 10'd0;
+                end else
+                    beat <= beat + 10'd1;
+            end
         end
     end
 
-    always @(posedge cap_clk) begin
-        if (cap_rst) begin
-            rd_bank       <= 1'b0;
-            rd_n          <= 10'd0;
-            rd_empty_tog  <= 2'b00;
-            dumping       <= 1'b0;
-            dump_load     <= 1'b0;
-        end else if (!dumping && !dump_load && rd_full) begin
-            dump_load <= 1'b1;
-            rd_n      <= 10'd0;
-        end else if (dump_load) begin
-            dump_load <= 1'b0;
-            dumping   <= 1'b1;
-        end else if (dumping && tx_ready) begin
-            if (rd_n == 10'd1023) begin
-                dumping                 <= 1'b0;
-                rd_empty_tog[rd_bank]   <= ~rd_empty_tog[rd_bank];
-                rd_bank                 <= ~rd_bank;
-                rd_n                    <= 10'd0;
-            end else
-                rd_n <= rd_n + 10'd1;
-        end
-    end
+    wire wr_full  = full0;
+    wire tx_valid = dumping && !empty1;
+    wire tx_last  = tx_valid && (beat == 10'd1023);
 
     // Overflow: a packed word arrived while the write bank was full.
     reg        ovf_r;
@@ -358,10 +367,6 @@ module pvla_capture #(
             ovf_r      <= 1'b0;
             ovf_cnt_r  <= 32'd0;
             drop_cnt_r <= 32'd0;
-        end else if (packed_valid && !packed_ready) begin
-            ovf_r      <= 1'b1;
-            ovf_cnt_r  <= ovf_cnt_r + 32'd1;
-            drop_cnt_r <= drop_cnt_r + 32'd1;
         end else if (sample_v && !pack_ready) begin
             ovf_r      <= 1'b1;
             ovf_cnt_r  <= ovf_cnt_r + 32'd1;
@@ -372,12 +377,8 @@ module pvla_capture #(
     assign overflow_sticky = ovf_r;
     assign overflow_cnt    = ovf_cnt_r;
     assign drop_cnt        = drop_cnt_r;
-    assign fifo_empty      = ~dumping;
+    assign fifo_empty      = empty1 && empty0;
     assign fifo_full       = wr_full;
-
-    wire        tx_valid = dumping;
-    wire [31:0] tx_data  = rd_q;
-    wire        tx_last  = dumping && (rd_n == 10'd1023);
 
     // ── PHY / STREAM ─────────────────────────────────────────────
     wire [31:0] phy_rx_data;
