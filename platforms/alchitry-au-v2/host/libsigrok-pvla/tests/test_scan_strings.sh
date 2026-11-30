@@ -108,7 +108,18 @@ grep -q '.longname = "Sipeed SLogic Analyzer"' "$SLOGIC/api.c"
 grep -q 'SLOGIC_PID_16U3' "$SLOGIC/slogic/slogic.h"
 grep -q '0x3031' "$SLOGIC/slogic/slogic.h"
 grep -q '0x359f' "$SLOGIC/slogic/slogic.h"
-grep -q 'sr_dev_inst_user_new' "$SLOGIC/compat-0.5.2.h"
+grep -q 'sr_channel_group_new' "$SLOGIC/compat-0.5.2.h"
+grep -q 'std_i32_idx' "$SLOGIC/compat-0.5.2.h"
+grep -q 'std_session_send_df_trigger' "$SLOGIC/compat-0.5.2.h"
+# 0.5.2 proto.h already exports these; static inlines redefinition-fail on Jetson.
+if grep -E 'static[[:space:]]+inline[[:space:]].*sr_dev_inst_user_new' "$SLOGIC/compat-0.5.2.h"; then
+	echo "FAIL: do not shim sr_dev_inst_user_new (already in proto.h)" >&2
+	exit 1
+fi
+if grep -E 'static[[:space:]]+inline[[:space:]].*sr_session_trigger_get' "$SLOGIC/compat-0.5.2.h"; then
+	echo "FAIL: do not shim sr_session_trigger_get (already in proto.h)" >&2
+	exit 1
+fi
 grep -q 'HW_SIPEED_SLOGIC_ANALYZER' "$PATCH"
 grep -q 'pthread_create' "$PATCH"
 grep -q 'sipeed-slogic-analyzer' "$PATCH"
