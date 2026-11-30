@@ -198,10 +198,11 @@ def main() -> int:
         err("pvla_capture.v must cascade f0→f1 (14:31 occupancy dump)")
     if "occ_ge_1024" not in cap:
         err("pvla_capture.v must start dump at occupancy >= 1024")
-    if "dump_s" not in cap or "dump_hold" not in cap:
-        err("pvla_capture.v must CDC dumping and freeze packer during dump")
-    if "!dump_hold" not in cap:
-        err("pvla_capture.v must pause fill/xfer while dump_hold (15:48 skip-4 tails)")
+    cap_code = "\n".join(
+        ln.split("//", 1)[0] for ln in cap.splitlines() if not ln.lstrip().startswith("//")
+    )
+    if "dump_hold" in cap_code or "dump_s" in cap_code:
+        err("pvla_capture.v must not freeze packer/xfer (16:20 dump_hold 0 USB)")
     if "u_b0" in cap:
         err("pvla_capture.v must not use independent-bank dump (0 USB samples on live Au)")
     if ".clk          (samp_clk)" not in cap:

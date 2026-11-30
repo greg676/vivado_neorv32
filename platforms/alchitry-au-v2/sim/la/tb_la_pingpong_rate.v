@@ -13,7 +13,6 @@ module tb_la_pingpong_rate;
     wire        tx_valid;
     reg         tx_ready = 1'b0;
     wire        overflow_sticky;
-    wire        dump_active;
     wire [7:0]  s0, s1, s2, s3;
 
     integer     errors = 0;
@@ -51,7 +50,7 @@ module tb_la_pingpong_rate;
         .tx_last         (),
         .tx_ready        (tx_ready),
         .overflow_sticky (overflow_sticky),
-        .dump_active     (dump_active),
+        .dump_active     (),
         .banks_full      ()
     );
 
@@ -65,9 +64,8 @@ module tb_la_pingpong_rate;
         @(posedge clk);
         tx_ready <= 1'b1;
 
-        // 1. Occupancy dump: consecutive packed words. tx_valid may drop
-        //    between 4 KiB dumps (refill). A bubble while dump_active is
-        //    a mid-burst empty (PHY would drop WRITE) — that is a fail.
+        // 1. Continuous ready: consecutive packed words, no tx_valid bubble
+        //    after the first valid (warmup is BRAM latency only).
         while (got_n < NDUMP) begin
             @(posedge clk);
             if (tx_valid && tx_ready) begin
@@ -80,18 +78,18 @@ module tb_la_pingpong_rate;
                 exp        = {exp[7:0]+8'd7, exp[7:0]+8'd6, exp[7:0]+8'd5, exp[7:0]+8'd4};
                 got_n      = got_n + 1;
                 seen_valid = 1;
-            end else if (seen_valid && dump_active && !tx_valid) begin
+            end else if (seen_valid && !tx_valid) begin
                 bubbles = bubbles + 1;
                 if (bubbles <= 8)
-                    $display("FAIL mid-dump bubble at n=%0d", got_n);
+                    $display("FAIL bubble at n=%0d", got_n);
             end
         end
         if (bubbles != 0) begin
-            $display("FAIL dump tx_valid bubbles=%0d (PHY would drop WRITE)",
+            $display("FAIL continuous tx_valid bubbles=%0d (PHY would drop WRITE)",
                      bubbles);
             errors = errors + 1;
         end
-        $display("occupancy dump: dumped=%0d mid_dump_bubbles=%0d", got_n, bubbles);
+        $display("continuous: dumped=%0d bubbles=%0d", got_n, bubbles);
 
         // 2. PHY 4 KiB burst: 1024 ready, 2 stall (IDLE + TXE sample), x8.
         seen_valid = 0;
@@ -114,7 +112,7 @@ module tb_la_pingpong_rate;
                     got_n      = got_n + 1;
                     got_burst  = got_burst + 1;
                     seen_valid = 1;
-                end else if (seen_valid && dump_active && tx_ready && !tx_valid) begin
+                end else if (seen_valid && tx_ready && !tx_valid) begin
                     bubbles = bubbles + 1;
                     if (bubbles <= 8)
                         $display("FAIL burst-bubble i=%0d n=%0d", i, got_n);
@@ -134,8 +132,12 @@ module tb_la_pingpong_rate;
             $display("FAIL 4 KiB burst tx_valid bubbles=%0d", bubbles);
             errors = errors + 1;
         end
-        $display("4KiB cadence: dumped=%0d burst_bubbles=%0d wr_ready_gap=%0d stall=%0d",
-                 got_n, bubbles, gaps, stalled);
+        if (stalled != 0) begin
+            $display("FAIL sampler stalled on 2-cycle burst gap (%0d)", stalled);
+            errors = errors + 1;
+        end
+        $display("4KiB cadence: dumped=%0d burst_bubbles=%0d wr_ready_gap=%0d",
+                 got_n, bubbles, gaps);
 
         if (overflow_sticky) begin
             $display("FAIL overflow_sticky");

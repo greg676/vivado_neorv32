@@ -76,9 +76,8 @@ module tb_la_pingpong;
         rst <= 1'b0;
         @(posedge clk);
 
-        // 1. TXE high (tx_ready=0): sampler fills one 4 KiB bank, dump
-        //    arms at occ>=1024, wr_ready drops (frozen dump). Pattern
-        //    is not gated on tx_ready — it is gated on dump_active.
+        // 1. TXE high (tx_ready=0): sampler fills both 4 KiB banks, then
+        //    wr_ready drops. Pattern must not be gated on tx_ready.
         wr_valid <= 1'b1;
         tx_ready <= 1'b0;
         filled = 0;
@@ -90,25 +89,21 @@ module tb_la_pingpong;
             else
                 stalled = stalled + 1;
         end
-        if (filled != WORDS) begin
-            $display("FAIL filled %0d words, want %0d (frozen 4 KiB dump)",
-                     filled, WORDS);
+        if (filled != 2 * WORDS) begin
+            $display("FAIL filled %0d words, want %0d (two 4 KiB banks)",
+                     filled, 2 * WORDS);
             errors = errors + 1;
         end
         if (stalled == 0) begin
-            $display("FAIL wr_ready never dropped after dump armed");
+            $display("FAIL wr_ready never dropped after both banks full");
             errors = errors + 1;
         end
-        if (!dump_active) begin
-            $display("FAIL dump_active=0 after TXE-hold fill to watermark");
+        if (banks_full !== 2'b11) begin
+            $display("FAIL banks_full=%b after TXE-hold fill", banks_full);
             errors = errors + 1;
         end
-        if (overflow_sticky) begin
-            $display("FAIL overflow_sticky after frozen watermark fill");
-            errors = errors + 1;
-        end
-        $display("hold-TXE: filled=%0d stalled=%0d banks=%b dump=%0d ovf=%0d",
-                 filled, stalled, banks_full, dump_active, overflow_sticky);
+        $display("hold-TXE: filled=%0d stalled=%0d banks=%b ovf=%0d",
+                 filled, stalled, banks_full, overflow_sticky);
 
         // 2. Dump both banks. First word must be 0 (no extra/stale word).
         next_exp = 32'd0;
@@ -139,9 +134,9 @@ module tb_la_pingpong;
         @(posedge clk);
 
         // 3. Streaming with TXE gaps: 1024 ready, 32 stall, repeat.
-        //    Frozen dump: wr_ready is 0 while dump_active, including a
-        //    TXE-high window. Values stay consecutive; fill resumes
-        //    after the 4 KiB dump.
+        //    Start from empty so used stays off the high-water mark.
+        //    Sampler must keep filling (wr_ready stays 1) through the
+        //    32-cycle TXE-high window.
         dumped = 0;
         gaps = 0;
         stalled = 0;
@@ -175,7 +170,17 @@ module tb_la_pingpong;
             $display("FAIL streamed %0d, want %0d", dumped, 8 * WORDS);
             errors = errors + 1;
         end
-        $display("TXE gaps: dumped=%0d wr_ready_gap=%0d stall_on_TXE=%0d",
+        if (gaps != 8 * 32) begin
+            $display("FAIL sampler stalled on TXE gap (wr_ready cycles=%0d)",
+                     gaps);
+            errors = errors + 1;
+        end
+        if (stalled != 0) begin
+            $display("FAIL sampler stalled on TXE (wr_ready=0 for %0d gap cycles)",
+                     stalled);
+            errors = errors + 1;
+        end
+        $display("TXE gaps: dumped=%0d sampler_ran_during_gap=%0d stall_on_TXE=%0d",
                  dumped, gaps, stalled);
 
         if (errors == 0)
