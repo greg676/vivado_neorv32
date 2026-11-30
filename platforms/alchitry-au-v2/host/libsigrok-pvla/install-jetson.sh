@@ -36,20 +36,21 @@ if [ ! -d "$SRC" ]; then
 	fi
 fi
 
-mkdir -p "$SRC/src/hardware/pvla"
+mkdir -p "$SRC/src/hardware/pvla" "$SRC/src/hardware/sipeed-slogic-analyzer"
 cp -a "$HERE/overlay/src/hardware/pvla/." "$SRC/src/hardware/pvla/"
+cp -a "$HERE/overlay/src/hardware/sipeed-slogic-analyzer/." "$SRC/src/hardware/sipeed-slogic-analyzer/"
 ( cd "$SRC" && patch -p1 < "$HERE/patches/libsigrok-0.5.2-pvla.patch" )
 
 cd "$SRC"
 if [ ! -f configure ]; then
 	./autogen.sh
 fi
-./configure --prefix="$PREFIX" --enable-pvla
+./configure --prefix="$PREFIX" --enable-pvla --enable-sipeed-slogic-analyzer
 make -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
 make install
 
 echo
-echo "Installed libsigrok $VER + pvla to $PREFIX"
+echo "Installed libsigrok $VER + pvla + sipeed-slogic-analyzer to $PREFIX"
 echo
 echo "  export LD_LIBRARY_PATH=$PREFIX/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
 echo "  $HERE/sigrok-cli-pvla --list-supported | grep pvla"
@@ -59,7 +60,7 @@ echo "  $HERE/pulseview-pvla   # LD_LIBRARY_PATH includes ~/ft601-host/d3xx/unpa
 echo
 echo "PulseView Connect Step 1 (SIGROK_DRIVER_LIST, not --driver):"
 echo "  fx2lafw                    # cheap 8-bit 24 MHz stock driver id"
-echo "  sipeed-slogic-analyzer     # SLogic16U3 (not in vanilla 0.5.2; not 'slogic')"
+echo "  sipeed-slogic-analyzer     # SLogic16U3 (overlaid; not 'slogic')"
 echo "  pvla                       # PVLA Alchitry Au V2 Ft+"
 echo "  device after Scan: PVLA Alchitry Au V2 Ft+ with 8 channels"
 echo

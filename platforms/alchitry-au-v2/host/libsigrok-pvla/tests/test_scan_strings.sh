@@ -100,4 +100,24 @@ fi
 grep -q "id = 'pvla_counter'" "$PD"
 grep -q "inputs = \\['parallel'\\]" "$PD"
 grep -q '%u (0x%02x)' "$PD"
-echo "PASS scan strings: PVLA Alchitry Au V2 Ft+ (pvla)"
+# Sipeed SLogic16U3 overlay (GPL-3) compiled into the 0.5.2 rebuild.
+SLOGIC="$ROOT/overlay/src/hardware/sipeed-slogic-analyzer"
+PATCH="$ROOT/patches/libsigrok-0.5.2-pvla.patch"
+grep -q '.name = "sipeed-slogic-analyzer"' "$SLOGIC/api.c"
+grep -q '.longname = "Sipeed SLogic Analyzer"' "$SLOGIC/api.c"
+grep -q 'SLOGIC_PID_16U3' "$SLOGIC/slogic/slogic.h"
+grep -q '0x3031' "$SLOGIC/slogic/slogic.h"
+grep -q '0x359f' "$SLOGIC/slogic/slogic.h"
+grep -q 'sr_dev_inst_user_new' "$SLOGIC/compat-0.5.2.h"
+grep -q 'HW_SIPEED_SLOGIC_ANALYZER' "$PATCH"
+grep -q 'pthread_create' "$PATCH"
+grep -q 'sipeed-slogic-analyzer' "$PATCH"
+grep -q 'idProduct}=="3031"' "$ROOT/udev/60-libsigrok-pvla.rules"
+grep -q 'idVendor}=="359f"' "$ROOT/udev/60-libsigrok-pvla.rules"
+grep -q -- '--enable-sipeed-slogic-analyzer' "$ROOT/install-jetson.sh"
+grep -q 'src/hardware/sipeed-slogic-analyzer' "$ROOT/install-jetson.sh"
+if grep -q 'saleae-logic16' "$SLOGIC/api.c"; then
+	echo "FAIL: 16-ch is SLogic16U3, not saleae-logic16" >&2
+	exit 1
+fi
+echo "PASS scan strings: PVLA Alchitry Au V2 Ft+ (pvla) + SLogic16U3 (sipeed-slogic-analyzer)"

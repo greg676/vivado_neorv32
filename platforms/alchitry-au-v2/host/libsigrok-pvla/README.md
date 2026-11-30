@@ -22,7 +22,7 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 # Decoder list (stock + overlay): ./sigrok-cli-pvla -L
 ```
 
-Connect Step 1 lists only three **driver ids**: **`fx2lafw`** (cheap 8-bit 24 MHz stock), **`sipeed-slogic-analyzer`** (SLogic16U3; not `slogic` — vanilla libsigrok **0.5.2** has no Sipeed driver, this is the Connect id from Sipeed’s libsigrok), **`pvla`**. That is `SIGROK_DRIVER_LIST` (PulseView `--driver` cannot shrink the dropdown). Then USB → Scan.
+Connect Step 1 lists only three **driver ids**: **`fx2lafw`** (cheap 8-bit 24 MHz stock), **`sipeed-slogic-analyzer`** (SLogic16U3; not `slogic`), **`pvla`**. Vanilla libsigrok **0.5.2** has no Sipeed driver; this overlay vendors [Sipeed `sipeed-slogic-analyzer`](https://github.com/sipeed/libsigrok/tree/slogic-dev) (GPL-3) plus 0.5.2 shims so Connect can Scan **SLogic16U3** (`359f:3031`). A second `libsigrok.so` path cannot merge two driver lists. `SIGROK_DRIVER_LIST` shrinks the dropdown (PulseView `--driver` cannot). Then USB → Scan.
 
 ## Show the packed counter as numbers (Parallel, not UART)
 

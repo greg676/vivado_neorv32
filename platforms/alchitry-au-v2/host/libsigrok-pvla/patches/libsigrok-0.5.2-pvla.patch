@@ -1,16 +1,27 @@
 --- a/configure.ac
 +++ b/configure.ac
-@@ -301,6 +301,7 @@
+@@ -185,6 +185,9 @@
+ # libm (the standard math library) is always needed.
+ SR_SEARCH_LIBS([SR_EXTRA_LIBS], [pow], [m])
+ 
++# Sipeed SLogic capture engine (slogic_usb.c).
++SR_SEARCH_LIBS([SR_EXTRA_LIBS], [pthread_create], [pthread])
++
+ # RPC is only needed for VXI support.
+ AC_CACHE_CHECK([for RPC support], [sr_cv_have_rpc],
+  [AC_LINK_IFELSE([AC_LANG_PROGRAM(
+@@ -301,6 +304,8 @@
  SR_DRIVER([OpenBench Logic Sniffer], [openbench-logic-sniffer], [serial_comm])
  SR_DRIVER([PCE PCE-322A], [pce-322a], [serial_comm])
  SR_DRIVER([Pipistrello-OLS], [pipistrello-ols], [libftdi])
 +SR_DRIVER([PVLA Alchitry Au V2 Ft+], [pvla], [libusb])
++SR_DRIVER([Sipeed SLogic Analyzer], [sipeed-slogic-analyzer], [libusb])
  SR_DRIVER([RDTech DPSxxxx/DPHxxxx], [rdtech-dps], [serial_comm])
  SR_DRIVER([Rigol DS], [rigol-ds])
  SR_DRIVER([Rohde&Schwarz SME-0x], [rohde-schwarz-sme-0x], [serial_comm])
 --- a/Makefile.am
 +++ b/Makefile.am
-@@ -507,6 +507,12 @@
+@@ -507,6 +507,26 @@
  	src/hardware/pipistrello-ols/protocol.c \
  	src/hardware/pipistrello-ols/api.c
  endif
@@ -20,17 +31,36 @@
 +	src/hardware/pvla/protocol.c \
 +	src/hardware/pvla/api.c
 +endif
++if HW_SIPEED_SLOGIC_ANALYZER
++src_libdrivers_la_SOURCES += \
++	src/hardware/sipeed-slogic-analyzer/protocol.h \
++	src/hardware/sipeed-slogic-analyzer/compat-0.5.2.h \
++	src/hardware/sipeed-slogic-analyzer/protocol.c \
++	src/hardware/sipeed-slogic-analyzer/slogic/slogic.h \
++	src/hardware/sipeed-slogic-analyzer/slogic/slogic.c \
++	src/hardware/sipeed-slogic-analyzer/slogic/slogic8u2.c \
++	src/hardware/sipeed-slogic-analyzer/slogic/slogic16u3.c \
++	src/hardware/sipeed-slogic-analyzer/slogic/slogic32u3.c \
++	src/hardware/sipeed-slogic-analyzer/slogic/slogic_data.c \
++	src/hardware/sipeed-slogic-analyzer/slogic/slogic_usb.c \
++	src/hardware/sipeed-slogic-analyzer/api.c
++endif
  if HW_RDTECH_DPS
  src_libdrivers_la_SOURCES += \
  	src/hardware/rdtech-dps/protocol.h \
 --- a/contrib/60-libsigrok.rules
 +++ b/contrib/60-libsigrok.rules
-@@ -184,6 +184,9 @@
+@@ -184,6 +184,14 @@
  # ftdi-la
  ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6010", ENV{ID_SIGROK}="1"
  
 +# PVLA (Alchitry Au V2 Ft+ FT601). Not FT2232 JTAG 0403:6010.
 +ATTRS{idVendor}=="0403", ATTRS{idProduct}=="601f", ENV{ID_SIGROK}="1"
++# Sipeed SLogic16U3 (and other SLogic in the same driver).
++ATTRS{idVendor}=="359f", ATTRS{idProduct}=="0300", ENV{ID_SIGROK}="1"
++ATTRS{idVendor}=="359f", ATTRS{idProduct}=="3000", ENV{ID_SIGROK}="1"
++ATTRS{idVendor}=="359f", ATTRS{idProduct}=="3031", ENV{ID_SIGROK}="1"
++ATTRS{idVendor}=="359f", ATTRS{idProduct}=="3032", ENV{ID_SIGROK}="1"
 +
  # MIC 98581
  # MIC 98583
