@@ -77,6 +77,15 @@ def main() -> int:
     if usb_mword(200, 8, 1) > 50.0001:
         errors.append("8ch advertised 200 MS/s must be 50 Mword/s USB, not 100")
 
+    # Live Jetson hole: 4 bytes then skip 4 counts (37→3c). Dense wrap has none.
+    host = []
+    for w in pack_words(8, list(range(256))):
+        host.extend([w & 0xFF, (w >> 8) & 0xFF, (w >> 16) & 0xFF, (w >> 24) & 0xFF])
+    check("8ch wrap 00..ff", host, list(range(256)))
+    skip4 = sum(1 for i in range(1, len(host))
+                if ((host[i] - host[i - 1]) & 0xFF) == 5 and (i % 4 == 0))
+    check("8ch no skip-4", skip4, 0)
+
     if errors:
         print("pvla_word_packer golden FAILED:")
         for e in errors:
