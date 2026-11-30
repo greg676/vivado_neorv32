@@ -9,9 +9,8 @@
 //
 // One sample per samp_clk/C_SAMPLE_DIV. N samples fill one 32-bit USB word.
 // Packed words land in cascaded FIFO36E1 FWFT banks (8 KiB).
-// 14:51 dump: xfer always fills f1; start when 1024 queued AND
-// !empty1. 16:26 occ>=1024 with dumping && !empty1 hung 0 USB.
-// Do not pause the packer. Independent-bank dump is not used.
+// 14:51 dump: start at queued >= 1024, xfer always. Not
+// filled[rd_bank] && pp_valid (04806aa 0 USB). Do not pause packer.
 //
 // Does not touch DDR3 / MIG / NeoRV32.
 module pvla_capture #(
@@ -266,10 +265,8 @@ module pvla_capture #(
         endcase
     end
 
-    // ── 4 KiB ping-pong: 14:51 occupancy cascade ──
-    // xfer always fills f1. Start dump when 1024 words are queued AND
-    // !empty1 (pp_valid). 16:26 occ>=1024 with tx_valid=dumping &&
-    // !empty1 and no f1-valid wait hung 0 USB. Do not pause the packer.
+    // ── 4 KiB ping-pong: 14:51 queued >= 1024, xfer always ──
+    // 04806aa filled[rd_bank] && pp_valid → 0 USB. Do not pause packer.
     wire        full0, empty0, full1, empty1;
     wire [31:0] fifo_mid;
     wire [31:0] tx_data;
@@ -279,26 +276,22 @@ module pvla_capture #(
     reg         dumping;
     reg [9:0]   wr_n;
     reg [9:0]   beat;
-    reg         wr_bank;
-    reg         rd_bank;
     reg [1:0]   wr_fill_tog;
     reg [1:0]   rd_done_tog;
     (* ASYNC_REG = "TRUE" *) reg [1:0] fill_c1, fill_c2;
-    wire        bank_ready = (fill_c2[rd_bank] != rd_done_tog[rd_bank]);
-    wire        pop        = dumping && !empty1 && tx_ready;
+    wire        occ_ge_1024 = (fill_c2[0] != rd_done_tog[0]);
+    wire        pop         = dumping && !empty1 && tx_ready;
 
     assign packed_ready = !full0;
 
     always @(posedge samp_clk) begin
         if (samp_rst) begin
             wr_n        <= 10'd0;
-            wr_bank     <= 1'b0;
             wr_fill_tog <= 2'b00;
         end else if (push) begin
             if (wr_n == 10'd1023) begin
-                wr_n                 <= 10'd0;
-                wr_fill_tog[wr_bank] <= ~wr_fill_tog[wr_bank];
-                wr_bank              <= ~wr_bank;
+                wr_n           <= 10'd0;
+                wr_fill_tog[0] <= ~wr_fill_tog[0];
             end else
                 wr_n <= wr_n + 10'd1;
         end
@@ -334,21 +327,19 @@ module pvla_capture #(
             fill_c2     <= 2'b00;
             dumping     <= 1'b0;
             beat        <= 10'd0;
-            rd_bank     <= 1'b0;
             rd_done_tog <= 2'b00;
         end else begin
             fill_c1 <= wr_fill_tog;
             fill_c2 <= fill_c1;
             if (!dumping) begin
                 beat <= 10'd0;
-                if (bank_ready && !empty1)
+                if (occ_ge_1024)
                     dumping <= 1'b1;
             end else if (pop) begin
                 if (beat == 10'd1023) begin
-                    dumping              <= 1'b0;
-                    rd_done_tog[rd_bank] <= ~rd_done_tog[rd_bank];
-                    rd_bank              <= ~rd_bank;
-                    beat                 <= 10'd0;
+                    dumping        <= 1'b0;
+                    rd_done_tog[0] <= ~rd_done_tog[0];
+                    beat           <= 10'd0;
                 end else
                     beat <= beat + 10'd1;
             end

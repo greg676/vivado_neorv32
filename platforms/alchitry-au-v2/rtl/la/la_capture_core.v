@@ -51,16 +51,11 @@ module la_capture_core #(
 
     wire pat_en = wr_ready && rate_div;
 
-    // 14:51 occupancy cascade: queue 1024 words, start dump when that
-    // bank is filled AND ping-pong pp_valid (f1 has a word). xfer always
-    // fills f1. 16:26 dumping && !empty1 with occ>=1024 and no pp_valid
-    // wait hung 0 USB. Do not pause the packer.
-    reg        dumping;
-    reg [9:0]  wr_n;
-    reg [9:0]  beat;
-    reg        wr_bank;
-    reg        rd_bank;
-    reg [1:0]  filled;
+    // 14:51 wrap: start dump when queued >= 1024. xfer always fills f1.
+    // 04806aa filled[rd_bank] && pp_valid → 0 USB. Do not pause packer.
+    reg         dumping;
+    reg [11:0]  queued;
+    reg [9:0]   beat;
 
     wire push     = pat_en && wr_ready;
     wire pop      = dumping && pp_valid && phy_ready;
@@ -69,30 +64,23 @@ module la_capture_core #(
     always @(posedge ft_clk) begin
         if (rst) begin
             dumping <= 1'b0;
-            wr_n    <= 10'd0;
+            queued  <= 12'd0;
             beat    <= 10'd0;
-            wr_bank <= 1'b0;
-            rd_bank <= 1'b0;
-            filled  <= 2'b00;
         end else begin
-            if (push) begin
-                if (wr_n == 10'd1023) begin
-                    wr_n              <= 10'd0;
-                    filled[wr_bank]   <= 1'b1;
-                    wr_bank           <= ~wr_bank;
-                end else
-                    wr_n <= wr_n + 10'd1;
-            end
+            case ({push, pop})
+                2'b10: queued <= queued + 12'd1;
+                2'b01: queued <= queued - 12'd1;
+                default: ;
+            endcase
             if (!dumping) begin
                 beat <= 10'd0;
-                if (filled[rd_bank] && pp_valid)
+                if (queued >= 12'd1024)
                     dumping <= 1'b1;
             end else if (pop) begin
                 if (beat == 10'd1023) begin
-                    dumping           <= 1'b0;
-                    filled[rd_bank]   <= 1'b0;
-                    rd_bank           <= ~rd_bank;
-                    beat              <= 10'd0;
+                    beat <= 10'd0;
+                    if (queued < 12'd1024)
+                        dumping <= 1'b0;
                 end else
                     beat <= beat + 10'd1;
             end

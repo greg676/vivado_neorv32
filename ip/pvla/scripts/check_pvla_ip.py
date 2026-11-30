@@ -196,10 +196,10 @@ def main() -> int:
         err("pvla_capture.v must dump through FIFO36 FWFT (not inferred dual-BRAM skip-4)")
     if "xfer" not in cap:
         err("pvla_capture.v must cascade f0→f1 (14:31 occupancy dump)")
-    if "bank_ready" not in cap:
-        err("pvla_capture.v must start dump at 1024 queued (14:51 bank_ready)")
-    if "bank_ready && !empty1" not in cap:
-        err("pvla_capture.v must wait for f1 valid to start dump (16:26 hang)")
+    if "occ_ge_1024" not in cap:
+        err("pvla_capture.v must start dump at queued >= 1024 (14:51 occupancy)")
+    if "bank_ready" in cap:
+        err("pvla_capture.v must not use filled[rd_bank]/bank_ready dump start (04806aa 0 USB)")
     cap_code = "\n".join(
         ln.split("//", 1)[0] for ln in cap.splitlines() if not ln.lstrip().startswith("//")
     )

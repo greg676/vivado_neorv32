@@ -3,8 +3,8 @@
 // Sampler enable is wr_ready (occupancy), never TXE.
 //
 // 14:51 dump: xfer = !empty0 && !full1 always (fills f1). tx_valid =
-// !empty1. Capture core holds PHY until 1024 queued AND pp_valid.
-// 16:26 tx_valid=dumping && !empty1 with dump armed on occ_r hung.
+// !empty1. Capture core starts dump at queued >= 1024 (not
+// filled[rd_bank] && pp_valid — that was 04806aa 0 USB).
 // Synth: two FIFO36E1 FWFT cascaded (1024x32 each). Icarus: behavioral
 // dual-BRAM with the same ports. ADDRB lives in the FIFO.
 module la_pingpong_bram #(
