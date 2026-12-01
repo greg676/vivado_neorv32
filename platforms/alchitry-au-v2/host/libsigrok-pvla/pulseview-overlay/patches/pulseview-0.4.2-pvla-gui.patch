@@ -131,7 +131,7 @@
  #endif
  
 +	pvla_trigger_button_->setIcon(QIcon(":/icons/pvla-trigger.png"));
-+	pvla_trigger_button_->setToolTip(tr("Sequential trigger (PVLA)"));
++	pvla_trigger_button_->setToolTip(tr("Pattern / decoder trigger (PVLA)"));
 +	connect(pvla_trigger_button_, SIGNAL(clicked()),
 +		this, SLOT(on_pvla_trigger_clicked()));
 +
@@ -191,7 +191,7 @@
 +{
 +	if (!selected_device_is_pvla()) {
 +		QMessageBox::information(this, tr("PVLA trigger"),
-+			tr("Sequential trigger is PVLA-only. fx2lafw and "
++			tr("Pattern / decoder trigger is PVLA-only. fx2lafw and "
 +			"SLogic keep the stock USB backends."));
 +		return;
 +	}

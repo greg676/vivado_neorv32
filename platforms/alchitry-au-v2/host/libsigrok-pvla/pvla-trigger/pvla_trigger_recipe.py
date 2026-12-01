@@ -1,54 +1,66 @@
 #!/usr/bin/env python3
-"""PVLA sequential trigger recipe (host sidecar / popup).
+"""PVLA one-shot pattern / decoder-output trigger recipe.
 
-FPGA sequencer, FT601 OUT, and 4 KiB headers are not programmed from here.
+Rejected: sequential stages 0–7, lock-edge, stabilize-N, Run continuous.
 fx2lafw and sipeed-slogic-analyzer must not use this applet.
 """
 from __future__ import annotations
 
 import json
 import os
-from copy import deepcopy
+import re
 from typing import Any
 
-EDGES = ("rising", "falling", "either", "level")
-STABILIZE_N = (1, 2, 4, 8)
 DRIVER_PVLA = "pvla"
 BLOCKED_DRIVERS = ("fx2lafw", "sipeed-slogic-analyzer")
+PROTOCOLS = ("pattern", "i2c", "spi", "uart", "parallel")
+UART_PINS = ("rx", "tx")
+RECIPE_VERSION = 2
+
+
+def parse_u8(text: Any) -> int:
+    """8-bit value. Hex (0x54, 54h, $54) or decimal (84). Both are first-class."""
+    if isinstance(text, bool):
+        raise ValueError("8-bit value invalid")
+    if isinstance(text, int):
+        n = text
+    else:
+        s = str(text).strip().lower().replace("_", "")
+        if not s:
+            raise ValueError("empty 8-bit value")
+        if s.startswith(("0x", "0X", "$")):
+            n = int(s.replace("$", "0x"), 16)
+        elif s.endswith("h") and re.match(r"^[0-9a-f]+h$", s):
+            n = int(s[:-1], 16)
+        else:
+            n = int(s, 10)
+    if n < 0 or n > 255:
+        raise ValueError("8-bit value must be 0–255")
+    return n
+
+
+def u8_fields(n: int) -> dict[str, Any]:
+    n = parse_u8(n)
+    return {"value": n, "hex": f"0x{n:02X}", "decimal": n}
 
 
 def default_recipe() -> dict[str, Any]:
-    stages = []
-    for i in range(8):
-        stages.append(
-            {
-                "index": i,
-                "role": "lock" if i == 0 else "qualify",
-                "enabled": i == 0,
-                "channel": 0,
-                "edge": "rising" if i == 0 else "level",
-                "mask": 1,
-                "value": 1,
-                "min_width": 0,
-                "max_width": 0,
-                "timeout": 0,
-                "next_on_match": i + 1 if i < 7 else 7,
-                "next_on_timeout": 0,
-                "reset_to": 0,
-            }
-        )
     return {
-        "version": 1,
+        "version": RECIPE_VERSION,
         "driver": DRIVER_PVLA,
-        "stabilize_n": 4,
-        "capture_ratio": 50,
-        "lock": {"channel": 0, "edge": "rising"},
-        "stages": stages,
+        "mode": "one-shot",
+        "protocol": "pattern",
+        "trigger_line_pct": 50,
+        "pattern": u8_fields(0x54),
+        "i2c": {"address": u8_fields(0x50), "data": u8_fields(0x54)},
+        "spi": {"data": u8_fields(0x54)},
+        "uart": {"data": u8_fields(0x54), "pin": "rx"},
+        "parallel": {"value": u8_fields(0x54)},
         "fpga": {
-            "sequencer": False,
+            "pattern_unit": False,
             "out_cmd": False,
             "headers": False,
-            "note": "Host recipe only until SRAM sequencer + FT601 OUT.",
+            "note": "Host-side match. FPGA pattern RTL not in SRAM 7c6dceb.",
         },
     }
 
@@ -59,55 +71,63 @@ def recipe_path(home: str | None = None) -> str:
     return os.path.join(xdg, "pulseview", "pvla-trigger-recipe.json")
 
 
+def _u8_obj(src: Any, fallback: int) -> dict[str, Any]:
+    if isinstance(src, dict):
+        if "value" in src:
+            return u8_fields(src["value"])
+        if "hex" in src:
+            return u8_fields(src["hex"])
+        if "decimal" in src:
+            return u8_fields(src["decimal"])
+    if src is None:
+        return u8_fields(fallback)
+    return u8_fields(src)
+
+
 def validate(recipe: dict[str, Any], driver: str = DRIVER_PVLA) -> dict[str, Any]:
     if driver in BLOCKED_DRIVERS:
         raise ValueError(
             f"{driver} keeps the stock USB backend; PVLA trigger applet is pvla-only"
         )
     if driver != DRIVER_PVLA:
-        raise ValueError(f"sequential trigger applet is pvla-only, not {driver!r}")
+        raise ValueError(f"pattern/decoder trigger applet is pvla-only, not {driver!r}")
     out = default_recipe()
     if not isinstance(recipe, dict):
         return out
     if recipe.get("driver") not in (None, DRIVER_PVLA):
         raise ValueError("recipe driver must be pvla")
-    stab = int(recipe.get("stabilize_n", 4))
-    if stab not in STABILIZE_N:
-        raise ValueError("stabilize_n must be 1, 2, 4, or 8")
-    ratio = int(recipe.get("capture_ratio", 50))
-    if ratio < 0 or ratio > 100:
-        raise ValueError("capture_ratio must be 0–100")
-    lock = recipe.get("lock") or {}
-    ch = int(lock.get("channel", 0))
-    if ch < 0 or ch > 7:
-        raise ValueError("lock channel must be 0–7")
-    edge = str(lock.get("edge", "rising"))
-    if edge not in EDGES:
-        raise ValueError("lock edge invalid")
-    out["stabilize_n"] = stab
-    out["capture_ratio"] = ratio
-    out["lock"] = {"channel": ch, "edge": edge}
-    stages_in = recipe.get("stages") or []
-    for i, src in enumerate(stages_in):
-        if i >= 8 or not isinstance(src, dict):
-            continue
-        dst = out["stages"][i]
-        dst["enabled"] = bool(src.get("enabled", i == 0))
-        dst["channel"] = int(src.get("channel", 0))
-        dst["edge"] = str(src.get("edge", dst["edge"]))
-        if dst["edge"] not in EDGES:
-            dst["edge"] = "level"
-        for key in ("mask", "value", "min_width", "max_width", "timeout",
-                    "next_on_match", "next_on_timeout", "reset_to"):
-            if key in src:
-                dst[key] = int(src[key])
-        if i == 0:
-            dst["enabled"] = True
-            dst["role"] = "lock"
-            dst["channel"] = ch
-            dst["edge"] = edge
-    out["stages"][0]["channel"] = ch
-    out["stages"][0]["edge"] = edge
+    proto = str(recipe.get("protocol", "pattern"))
+    if proto not in PROTOCOLS:
+        raise ValueError(f"protocol must be one of {PROTOCOLS}")
+    pct = int(recipe.get("trigger_line_pct", recipe.get("capture_ratio", 50)))
+    if pct < 0 or pct > 100:
+        raise ValueError("trigger_line_pct must be 0–100")
+    out["protocol"] = proto
+    out["trigger_line_pct"] = pct
+    out["mode"] = "one-shot"
+    out["pattern"] = _u8_obj(recipe.get("pattern"), 0x54)
+    i2c = recipe.get("i2c") or {}
+    if not isinstance(i2c, dict):
+        i2c = {}
+    out["i2c"] = {
+        "address": _u8_obj(i2c.get("address"), 0x50),
+        "data": _u8_obj(i2c.get("data"), 0x54),
+    }
+    spi = recipe.get("spi") or {}
+    if not isinstance(spi, dict):
+        spi = {}
+    out["spi"] = {"data": _u8_obj(spi.get("data"), 0x54)}
+    uart = recipe.get("uart") or {}
+    if not isinstance(uart, dict):
+        uart = {}
+    pin = str(uart.get("pin", "rx")).lower()
+    if pin not in UART_PINS:
+        pin = "rx"
+    out["uart"] = {"data": _u8_obj(uart.get("data"), 0x54), "pin": pin}
+    par = recipe.get("parallel") or {}
+    if not isinstance(par, dict):
+        par = {}
+    out["parallel"] = {"value": _u8_obj(par.get("value", recipe.get("pattern")), 0x54)}
     out["fpga"] = default_recipe()["fpga"]
     return out
 

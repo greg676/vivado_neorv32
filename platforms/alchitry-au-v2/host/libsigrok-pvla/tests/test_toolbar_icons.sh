@@ -25,7 +25,11 @@ grep -q 'icons/pvla-trigger.png' "$PATCH"
 grep -q 'icons/channels.png' "$PATCH"
 grep -q 'icons/show-cursors.png' "$PATCH"
 grep -q 'Add protocol decoder' "$PATCH"
-grep -q 'Sequential trigger (PVLA)' "$PATCH"
+grep -q 'Pattern / decoder trigger (PVLA)' "$PATCH"
+if grep -q 'Sequential trigger' "$PATCH"; then
+	echo "FAIL: sequential trigger tooltip was rejected" >&2
+	exit 1
+fi
 grep -q 'Configure Channels' "$PATCH"
 grep -q 'Show Cursors' "$PATCH"
 grep -q 'driver()->name() == "pvla"' "$PATCH"
@@ -78,7 +82,7 @@ for tb in "${PULSEVIEW_TARBALL:-}" /tmp/pv-src/pulseview-0.4.2.tar.gz; do
 	cp -a "$OV/pv/dialogs/pvlatrigger.cpp" "$tree/pv/dialogs/"
 	cp -a "$OV/pv/dialogs/pvlatrigger.hpp" "$tree/pv/dialogs/"
 	( cd "$tree" && patch -p1 < "$PATCH" >/dev/null )
-	grep -q 'Sequential trigger (PVLA)' "$tree/pv/toolbars/mainbar.cpp"
+	grep -q 'Pattern / decoder trigger (PVLA)' "$tree/pv/toolbars/mainbar.cpp"
 	grep -q 'QIcon(":/icons/add-decoder.png")' "$tree/pv/toolbars/mainbar.cpp"
 	rm -rf "$work"
 	break

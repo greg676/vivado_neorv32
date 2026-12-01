@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Undocked PVLA sequential trigger applet.
+"""Standalone PVLA pattern / decoder trigger applet (no PulseView).
 
-Prefer the rebuilt PulseView 0.4.2 toolbar button (C++ dialog). This
-script is the same recipe, runnable beside PulseView without a rebuild.
+One-shot recipe editor. Protocol picker, 8-bit hex+decimal, I2C addr AND data,
+trigger-line percent. No stages 0–7. Host-side match helper.
 """
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 
@@ -16,199 +15,261 @@ from pvla_trigger_recipe import (
     DRIVER_PVLA,
     default_recipe,
     load,
+    parse_u8,
     recipe_path,
     save,
+    u8_fields,
     validate,
 )
+from pvla_trigger_match import find_match
 
 
-def refuse_driver(driver: str) -> None:
-    if driver in BLOCKED_DRIVERS:
-        raise SystemExit(
-            f"error: {driver} keeps the stock USB backend; "
-            "no PVLA sequential trigger applet"
-        )
-    if driver != DRIVER_PVLA:
-        raise SystemExit(
-            f"error: sequential trigger applet is pvla-only, not {driver!r}"
-        )
+def _tk_main(driver: str, path: str) -> int:
+    import tkinter as tk
+    from tkinter import ttk, messagebox
 
+    rec = load(path, driver=driver)
 
-def self_test(driver: str) -> int:
-    refuse_driver(driver)
-    rec = validate(default_recipe(), driver=driver)
-    assert rec["driver"] == "pvla"
-    assert rec["stages"][0]["role"] == "lock"
-    assert rec["fpga"]["sequencer"] is False
-    assert rec["fpga"]["out_cmd"] is False
-    path = os.environ.get("PVLA_TRIGGER_RECIPE") or recipe_path()
-    saved = save(rec, path=path, driver=driver)
-    back = load(path=saved, driver=driver)
-    assert back["stabilize_n"] == 4
-    print(f"PASS pvla trigger recipe {saved}")
-    return 0
+    root = tk.Tk()
+    root.title("PVLA pattern / decoder trigger")
+    root.attributes("-topmost", True)
 
+    proto = tk.StringVar(value=rec["protocol"])
+    hex_s = tk.StringVar(value=rec["pattern"]["hex"])
+    dec_s = tk.StringVar(value=str(rec["pattern"]["decimal"]))
+    i2c_addr_hex = tk.StringVar(value=rec["i2c"]["address"]["hex"])
+    i2c_addr_dec = tk.StringVar(value=str(rec["i2c"]["address"]["decimal"]))
+    i2c_data_hex = tk.StringVar(value=rec["i2c"]["data"]["hex"])
+    i2c_data_dec = tk.StringVar(value=str(rec["i2c"]["data"]["decimal"]))
+    spi_hex = tk.StringVar(value=rec["spi"]["data"]["hex"])
+    spi_dec = tk.StringVar(value=str(rec["spi"]["data"]["decimal"]))
+    uart_hex = tk.StringVar(value=rec["uart"]["data"]["hex"])
+    uart_dec = tk.StringVar(value=str(rec["uart"]["data"]["decimal"]))
+    uart_pin = tk.StringVar(value=rec["uart"]["pin"])
+    par_hex = tk.StringVar(value=rec["parallel"]["value"]["hex"])
+    par_dec = tk.StringVar(value=str(rec["parallel"]["value"]["decimal"]))
+    line = tk.IntVar(value=rec["trigger_line_pct"])
+    syncing = {"on": False}
 
-def try_qt_gui(recipe: dict, path: str) -> bool:
-    try:
-        from PyQt5.QtWidgets import (
-            QApplication,
-            QComboBox,
-            QGridLayout,
-            QHBoxLayout,
-            QLabel,
-            QPushButton,
-            QSpinBox,
-            QTableWidget,
-            QTableWidgetItem,
-            QVBoxLayout,
-            QWidget,
-        )
-        from PyQt5.QtCore import Qt
-    except ImportError:
-        return False
+    def pair_set(hex_var: tk.StringVar, dec_var: tk.StringVar, n: int) -> None:
+        f = u8_fields(n)
+        hex_var.set(f["hex"])
+        dec_var.set(str(f["decimal"]))
 
-    app = QApplication.instance() or QApplication(sys.argv)
-    win = QWidget()
-    win.setWindowTitle("PVLA sequential trigger")
-    win.setWindowFlags(
-        win.windowFlags() | Qt.Tool | Qt.WindowStaysOnTopHint | Qt.WindowCloseButtonHint
+    def bind_pair(hex_var: tk.StringVar, dec_var: tk.StringVar) -> None:
+        def from_hex(*_a: object) -> None:
+            if syncing["on"]:
+                return
+            try:
+                n = parse_u8(hex_var.get())
+            except ValueError:
+                return
+            syncing["on"] = True
+            pair_set(hex_var, dec_var, n)
+            syncing["on"] = False
+
+        def from_dec(*_a: object) -> None:
+            if syncing["on"]:
+                return
+            try:
+                n = parse_u8(dec_var.get())
+            except ValueError:
+                return
+            syncing["on"] = True
+            pair_set(hex_var, dec_var, n)
+            syncing["on"] = False
+
+        hex_var.trace_add("write", from_hex)
+        dec_var.trace_add("write", from_dec)
+
+    for h, d in (
+        (hex_s, dec_s),
+        (i2c_addr_hex, i2c_addr_dec),
+        (i2c_data_hex, i2c_data_dec),
+        (spi_hex, spi_dec),
+        (uart_hex, uart_dec),
+        (par_hex, par_dec),
+    ):
+        bind_pair(h, d)
+
+    ttk.Label(root, text="One-shot Run. Match an 8-bit pattern or a stock decoder output.").grid(
+        row=0, column=0, columnspan=4, sticky="w", padx=8, pady=(8, 4)
     )
-    win.resize(780, 420)
-
-    lock_ch = QComboBox()
-    lock_ch.addItems([f"D{i}" for i in range(8)])
-    lock_ch.setCurrentIndex(int(recipe["lock"]["channel"]))
-    lock_edge = QComboBox()
-    lock_edge.addItems(["rising", "falling", "either"])
-    lock_edge.setCurrentText(recipe["lock"]["edge"])
-    stab = QComboBox()
-    stab.addItems(["1", "2", "4", "8"])
-    stab.setCurrentText(str(recipe["stabilize_n"]))
-    ratio = QSpinBox()
-    ratio.setRange(0, 100)
-    ratio.setValue(int(recipe["capture_ratio"]))
-    ratio.setSuffix(" %")
-
-    table = QTableWidget(8, 8)
-    table.setHorizontalHeaderLabels(
-        ["En", "Ch", "Edge", "Mask", "Value", "Min w", "Max w", "Timeout"]
+    ttk.Label(root, text="Protocol").grid(row=1, column=0, sticky="w", padx=8)
+    proto_box = ttk.Combobox(
+        root,
+        textvariable=proto,
+        values=("pattern", "i2c", "spi", "uart", "parallel"),
+        state="readonly",
+        width=12,
     )
-    for i, st in enumerate(recipe["stages"]):
-        en = QTableWidgetItem()
-        en.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
-        en.setCheckState(Qt.Checked if st["enabled"] else Qt.Unchecked)
-        if i == 0:
-            en.setFlags(Qt.ItemIsEnabled)
-            en.setCheckState(Qt.Checked)
-        table.setItem(i, 0, en)
-        table.setItem(i, 1, QTableWidgetItem(f"D{st['channel']}"))
-        table.setItem(i, 2, QTableWidgetItem(st["edge"]))
-        table.setItem(i, 3, QTableWidgetItem(str(st["mask"])))
-        table.setItem(i, 4, QTableWidgetItem(str(st["value"])))
-        table.setItem(i, 5, QTableWidgetItem(str(st["min_width"])))
-        table.setItem(i, 6, QTableWidgetItem(str(st["max_width"])))
-        table.setItem(i, 7, QTableWidgetItem(str(st["timeout"])))
+    proto_box.grid(row=1, column=1, sticky="w")
 
-    note = QLabel(
-        "Host recipe only. FPGA sequencer / FT601 OUT / 4 KiB headers are not "
-        "in this SRAM. Run / Stop stay on PulseView. Not for fx2lafw or SLogic."
+    pages = ttk.Notebook(root)
+    pages.grid(row=2, column=0, columnspan=4, sticky="nsew", padx=8, pady=4)
+
+    def hex_dec_row(parent: tk.Widget, label: str, h: tk.StringVar, d: tk.StringVar, r: int) -> None:
+        ttk.Label(parent, text=label).grid(row=r, column=0, sticky="w", padx=4, pady=2)
+        ttk.Label(parent, text="Hex").grid(row=r, column=1, sticky="e")
+        ttk.Entry(parent, textvariable=h, width=8).grid(row=r, column=2, padx=2)
+        ttk.Label(parent, text="Decimal").grid(row=r, column=3, sticky="e")
+        ttk.Entry(parent, textvariable=d, width=6).grid(row=r, column=4, padx=2)
+
+    p_pat = ttk.Frame(pages)
+    pages.add(p_pat, text="pattern")
+    hex_dec_row(p_pat, "Packed D0–D7 byte", hex_s, dec_s, 0)
+    ttk.Label(p_pat, text="Example: hex 0x54 = decimal 84. Decimal 54 = hex 0x36.").grid(
+        row=1, column=0, columnspan=5, sticky="w", padx=4
     )
-    note.setWordWrap(True)
-    path_lbl = QLabel(path)
+
+    p_i2c = ttk.Frame(pages)
+    pages.add(p_i2c, text="i2c")
+    hex_dec_row(p_i2c, "Address (AND)", i2c_addr_hex, i2c_addr_dec, 0)
+    hex_dec_row(p_i2c, "Data", i2c_data_hex, i2c_data_dec, 1)
+
+    p_spi = ttk.Frame(pages)
+    pages.add(p_spi, text="spi")
+    hex_dec_row(p_spi, "SPI data", spi_hex, spi_dec, 0)
+
+    p_uart = ttk.Frame(pages)
+    pages.add(p_uart, text="uart")
+    hex_dec_row(p_uart, "UART data", uart_hex, uart_dec, 0)
+    ttk.Label(p_uart, text="Pin").grid(row=1, column=0, sticky="w", padx=4)
+    ttk.Combobox(p_uart, textvariable=uart_pin, values=("rx", "tx"), state="readonly", width=6).grid(
+        row=1, column=2, sticky="w"
+    )
+
+    p_par = ttk.Frame(pages)
+    pages.add(p_par, text="parallel")
+    hex_dec_row(p_par, "Parallel 8-bit", par_hex, par_dec, 0)
+
+    proto_to_tab = {"pattern": 0, "i2c": 1, "spi": 2, "uart": 3, "parallel": 4}
+
+    def on_proto(*_a: object) -> None:
+        pages.select(proto_to_tab.get(proto.get(), 0))
+
+    proto.trace_add("write", on_proto)
+    on_proto()
+
+    ttk.Label(root, text="Trigger line % of window").grid(row=3, column=0, sticky="w", padx=8)
+    ttk.Scale(root, from_=0, to=100, variable=line, orient="horizontal").grid(
+        row=3, column=1, columnspan=2, sticky="ew"
+    )
+    pct_lbl = ttk.Label(root, text=f"{line.get()}%")
+    pct_lbl.grid(row=3, column=3, sticky="w")
+
+    def on_line(*_a: object) -> None:
+        pct_lbl.config(text=f"{int(line.get())}%")
+
+    line.trace_add("write", on_line)
+    ttk.Label(
+        root,
+        text="One-shot (existing Run). Host match. FPGA pattern unit is not in SRAM 7c6dceb.",
+    ).grid(row=4, column=0, columnspan=4, sticky="w", padx=8, pady=4)
+
+    def collect() -> dict:
+        return validate(
+            {
+                "protocol": proto.get(),
+                "trigger_line_pct": int(line.get()),
+                "pattern": {"hex": hex_s.get()},
+                "i2c": {
+                    "address": {"hex": i2c_addr_hex.get()},
+                    "data": {"hex": i2c_data_hex.get()},
+                },
+                "spi": {"data": {"hex": spi_hex.get()}},
+                "uart": {"data": {"hex": uart_hex.get()}, "pin": uart_pin.get()},
+                "parallel": {"value": {"hex": par_hex.get()}},
+            },
+            driver=driver,
+        )
 
     def on_save() -> None:
-        rec = default_recipe()
-        rec["stabilize_n"] = int(stab.currentText())
-        rec["capture_ratio"] = int(ratio.value())
-        rec["lock"] = {
-            "channel": int(lock_ch.currentIndex()),
-            "edge": lock_edge.currentText(),
-        }
-        rec["stages"][0]["channel"] = rec["lock"]["channel"]
-        rec["stages"][0]["edge"] = rec["lock"]["edge"]
-        for i in range(8):
-            rec["stages"][i]["enabled"] = (
-                table.item(i, 0) is not None
-                and table.item(i, 0).checkState() == Qt.Checked
-            )
-            ch = table.item(i, 1).text() if table.item(i, 1) else "D0"
-            rec["stages"][i]["channel"] = int(ch.replace("D", "") or 0)
-            rec["stages"][i]["edge"] = (
-                table.item(i, 2).text() if table.item(i, 2) else "level"
-            )
-            rec["stages"][i]["mask"] = int(table.item(i, 3).text() if table.item(i, 3) else 1)
-            rec["stages"][i]["value"] = int(table.item(i, 4).text() if table.item(i, 4) else 1)
-            rec["stages"][i]["min_width"] = int(table.item(i, 5).text() if table.item(i, 5) else 0)
-            rec["stages"][i]["max_width"] = int(table.item(i, 6).text() if table.item(i, 6) else 0)
-            rec["stages"][i]["timeout"] = int(table.item(i, 7).text() if table.item(i, 7) else 0)
-        rec["stages"][0]["enabled"] = True
-        rec["stages"][0]["channel"] = rec["lock"]["channel"]
-        rec["stages"][0]["edge"] = rec["lock"]["edge"]
-        save(rec, path=path, driver=DRIVER_PVLA)
-        path_lbl.setText(f"Saved {path}")
+        try:
+            save(collect(), path, driver=driver)
+        except ValueError as e:
+            messagebox.showerror("PVLA trigger", str(e))
+            return
+        root.destroy()
 
-    save_btn = QPushButton("Save recipe")
-    close_btn = QPushButton("Close")
-    save_btn.clicked.connect(on_save)
-    close_btn.clicked.connect(win.close)
-
-    grid = QGridLayout()
-    grid.addWidget(QLabel("Lock channel (stage 0)"), 0, 0)
-    grid.addWidget(lock_ch, 0, 1)
-    grid.addWidget(QLabel("Lock edge"), 0, 2)
-    grid.addWidget(lock_edge, 0, 3)
-    grid.addWidget(QLabel("Stabilize N"), 1, 0)
-    grid.addWidget(stab, 1, 1)
-    grid.addWidget(QLabel("Capture ratio"), 1, 2)
-    grid.addWidget(ratio, 1, 3)
-
-    btns = QHBoxLayout()
-    btns.addStretch()
-    btns.addWidget(save_btn)
-    btns.addWidget(close_btn)
-
-    root = QVBoxLayout(win)
-    root.addLayout(grid)
-    root.addWidget(QLabel("Stages 1–7 qualify after the lock edge"))
-    root.addWidget(table)
-    root.addWidget(note)
-    root.addWidget(path_lbl)
-    root.addLayout(btns)
-    win.show()
-    return app.exec_() == 0
+    ttk.Button(root, text="Save recipe", command=on_save).grid(
+        row=5, column=0, padx=8, pady=8, sticky="w"
+    )
+    ttk.Button(root, text="Cancel", command=root.destroy).grid(
+        row=5, column=1, padx=8, pady=8, sticky="w"
+    )
+    root.mainloop()
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description="PVLA sequential trigger applet")
-    p.add_argument("--driver", default=DRIVER_PVLA)
-    p.add_argument("--undock", action="store_true")
+    p = argparse.ArgumentParser(description="PVLA one-shot pattern / decoder trigger")
+    p.add_argument("--driver", default=os.environ.get("PVLA_DRIVER", DRIVER_PVLA))
+    p.add_argument("--recipe", default=recipe_path())
+    p.add_argument("--print-default", "--print-recipe", action="store_true")
     p.add_argument("--self-test", action="store_true")
-    p.add_argument("--print-recipe", action="store_true")
-    p.add_argument("--recipe", default=os.environ.get("PVLA_TRIGGER_RECIPE"))
+    p.add_argument("--match-bytes", help="comma-separated packed samples, e.g. 0,1,2,0x54")
     args = p.parse_args(argv)
-    refuse_driver(args.driver)
+
+    if args.driver in BLOCKED_DRIVERS:
+        print(
+            f"{args.driver} keeps the stock USB backend; PVLA trigger applet is pvla-only",
+            file=sys.stderr,
+        )
+        return 2
     if args.self_test:
-        return self_test(args.driver)
-    rec = load(path=args.recipe, driver=args.driver)
-    if args.print_recipe:
-        json.dump(rec, sys.stdout, indent=2)
-        sys.stdout.write("\n")
+        rec = default_recipe()
+        assert rec["mode"] == "one-shot"
+        assert rec["protocol"] == "pattern"
+        assert rec["pattern"]["value"] == 0x54
+        assert rec["pattern"]["hex"] == "0x54"
+        assert rec["pattern"]["decimal"] == 84
+        assert rec["fpga"]["pattern_unit"] is False
+        assert "stages" not in rec
+        assert parse_u8("0x54") == 84
+        assert parse_u8("54") == 54
+        assert parse_u8("84") == 84
+        assert parse_u8("54h") == 0x54
+        samples = list(range(0x60))
+        hit = find_match(rec, samples=samples)
+        assert hit["matched"] and hit["match_sample"] == 0x54
+        i2c_rec = validate({"protocol": "i2c", "i2c": {"address": "0x50", "data": 0x12}})
+        i2c_hit = find_match(
+            i2c_rec,
+            annotations=[
+                {"pd": "i2c", "cls": "address", "value": 0x50, "ss": 10},
+                {"pd": "i2c", "cls": "data", "value": 0x12, "ss": 20},
+            ],
+        )
+        assert i2c_hit["matched"] and i2c_hit["match_sample"] == 20
+        miss = find_match(
+            i2c_rec,
+            annotations=[
+                {"pd": "i2c", "cls": "address", "value": 0x51, "ss": 10},
+                {"pd": "i2c", "cls": "data", "value": 0x12, "ss": 20},
+            ],
+        )
+        assert not miss["matched"]
+        save(rec, args.recipe, driver=args.driver)
+        print("PASS pvla trigger self-test")
         return 0
-    path = args.recipe or recipe_path()
-    if try_qt_gui(rec, path):
+    if args.print_default:
+        import json
+
+        print(json.dumps(default_recipe(), indent=2))
         return 0
-    print(
-        "PVLA sequential trigger (no PyQt5 here). Recipe:\n"
-        f"  {path}\n"
-        "Rebuild PulseView 0.4.2 with pulseview-overlay for the undocked Qt popup.\n"
-        "Run with --self-test to round-trip the JSON.",
-        file=sys.stderr,
-    )
-    json.dump(rec, sys.stdout, indent=2)
-    sys.stdout.write("\n")
-    return 0
+    if args.match_bytes is not None:
+        rec = load(args.recipe, driver=args.driver)
+        samples = [parse_u8(x) for x in args.match_bytes.split(",") if x.strip() != ""]
+        print(find_match(rec, samples=samples))
+        return 0
+    try:
+        return _tk_main(args.driver, args.recipe)
+    except Exception as e:  # noqa: BLE001 — headless / no display
+        print(f"GUI unavailable ({e}); recipe at {args.recipe}", file=sys.stderr)
+        save(default_recipe(), args.recipe, driver=args.driver)
+        return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Undocked PVLA sequential trigger applet. pvla-only.
+# Undocked PVLA one-shot pattern / decoder trigger applet. pvla-only.
 set -eu
 SRC=$0
 if command -v readlink >/dev/null 2>&1; then
