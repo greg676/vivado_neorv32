@@ -60,9 +60,11 @@ echo "  $HERE/pulseview-pvla   # LD_LIBRARY_PATH includes ~/ft601-host/d3xx/unpa
 echo
 echo "PulseView Connect Step 1 (SIGROK_DRIVER_LIST, not --driver):"
 echo "  fx2lafw                    # cheap 8-bit 24 MHz stock driver id"
-echo "  sipeed-slogic-analyzer     # SLogic16U3 (overlaid; not 'slogic')"
+echo "  sipeed-slogic-analyzer     # Sipeed SLogic Analyzer (SLogic16U3; not 'slogic')"
 echo "  pvla                       # PVLA Alchitry Au V2 Ft+"
-echo "  device after Scan: PVLA Alchitry Au V2 Ft+ with 8 channels"
+echo "  SLogic Scan (SuperSpeed 359f:3031): (5G) SLogic16 U3 with 16 channels"
+echo "  PVLA Scan: PVLA Alchitry Au V2 Ft+ with 8 channels"
+echo "  SLogic USB is Sipeed libusb. No PVLA trigger applet on that driver."
 echo
 echo "Packed counter as numbers (stock Add decoder popup, not last-session restore):"
 echo "  pulseview-pvla passes -c (--clean); does not restore ~/.local/share/pulseview."

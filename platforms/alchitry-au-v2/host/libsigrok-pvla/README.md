@@ -22,7 +22,16 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 # Decoder list (stock + overlay): ./sigrok-cli-pvla -L
 ```
 
-Connect Step 1 lists only three **driver ids**: **`fx2lafw`** (cheap 8-bit 24 MHz stock), **`sipeed-slogic-analyzer`** (SLogic16U3; not `slogic`), **`pvla`**. Vanilla libsigrok **0.5.2** has no Sipeed driver; this overlay vendors [Sipeed `sipeed-slogic-analyzer`](https://github.com/sipeed/libsigrok/tree/slogic-dev) (GPL-3) plus 0.5.2 shims so Connect can Scan **SLogic16U3** (`359f:3031`). A second `libsigrok.so` path cannot merge two driver lists. `SIGROK_DRIVER_LIST` shrinks the dropdown (PulseView `--driver` cannot). Then USB → Scan.
+Connect Step 1 lists only three **driver ids**. Vanilla libsigrok **0.5.2** has no Sipeed driver; this overlay vendors Sipeed’s GPL-3 `sipeed-slogic-analyzer` from the [SLogic](https://github.com/sipeed/SLogic) shipping tree (`sources/libsigrok` → [sipeed/libsigrok `slogic-dev`](https://github.com/sipeed/libsigrok/tree/slogic-dev) pin `bf6b346`) plus 0.5.2 shims. A second `libsigrok.so` path cannot merge two driver lists. `SIGROK_DRIVER_LIST` shrinks the dropdown (PulseView `--driver` cannot). Then USB → Scan.
+
+| Connect | `fx2lafw` | `sipeed-slogic-analyzer` | `pvla` |
+|---|---|---|---|
+| Step 1 | fx2lafw (generic driver for FX2 based LAs) | **Sipeed SLogic Analyzer (`sipeed-slogic-analyzer`)** | **PVLA Alchitry Au V2 Ft+ (`pvla`)** |
+| Step 4 Scan | cheap 8-ch later | **`(5G) SLogic16 U3 with 16 channels`** (`359f:3031`, SuperSpeed). USB2 fallback `(480M)` | **PVLA Alchitry Au V2 Ft+ with 8 channels** |
+| USB backend | stock fx2lafw | Sipeed **libusb** (`slogic_usb.c`). Not D3XX | D3XX 4 KiB / libusb fallback |
+| Trigger applet | none | **none** (stock Sipeed) | PVLA-only on PR #39 |
+
+SLogic channels are **D0–D15**. Do not auto-add Parallel. `pulseview-pvla` keeps **`exec pulseview -c "$@"`**.
 
 ## Show the packed counter as numbers (Parallel, not UART)
 

@@ -1,8 +1,24 @@
 Sipeed sipeed-slogic-analyzer overlay for libsigrok 0.5.2
 =========================================================
 
-Source: https://github.com/sipeed/libsigrok  branch slogic-dev
+Gregory’s box is SLogic16U3 only (USB 359f:3031). This overlay is Sipeed’s
+driver, not saleae-logic16 and not a generic FX2 clone.
+
+Shipping distro (what Sipeed ships):
+  https://github.com/sipeed/SLogic
+  sources/libsigrok submodule → sipeed/libsigrok branch slogic-dev
+  pin bf6b346e597d112f48102fe6a7b2318c6d7b49e2  (2026-10-27)
+
+Wiki clone line (same tree):
+  https://wiki.sipeed.com/hardware/en/logic_analyzer/slogic16u3/User_Guide.html
+  git clone https://github.com/sipeed/libsigrok -b slogic-dev
+
+Vendored files (blob-identical to that pin except protocol.h):
   src/hardware/sipeed-slogic-analyzer/{api.c,protocol.c,protocol.h,slogic/*}
+
+protocol.h is the only local edit: #include "compat-0.5.2.h" so the Sipeed
+sources build on the 0.5.2 tarball. USB stays Sipeed libusb (slogic_usb.c).
+Do not route SLogic through PVLA D3XX / FT601.
 
 License: GNU GPL v3 or later (same as libsigrok 0.5.2). Compatible to overlay.
 
@@ -11,5 +27,9 @@ compat-0.5.2.h is ours: shims for helpers that exist in later libsigrok
 Do not shim sr_dev_inst_user_new or sr_session_trigger_get — already in
 0.5.2 include/libsigrok/proto.h.
 
-Connect driver id: sipeed-slogic-analyzer
-SLogic16U3 USB: 359f:3031
+Connect (PulseView 0.4.2):
+  Step 1: Sipeed SLogic Analyzer (sipeed-slogic-analyzer)
+  Step 4 SuperSpeed: (5G) SLogic16 U3 with 16 channels
+  USB: 359f:3031
+  Backend: stock Sipeed libusb (not D3XX)
+  No PVLA trigger applet on this driver.
