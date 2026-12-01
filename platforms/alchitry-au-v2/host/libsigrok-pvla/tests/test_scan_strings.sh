@@ -131,4 +131,28 @@ if grep -q 'saleae-logic16' "$SLOGIC/api.c"; then
 	echo "FAIL: 16-ch is SLogic16U3, not saleae-logic16" >&2
 	exit 1
 fi
+# Shipping distro pin (sipeed/SLogic → libsigrok slogic-dev), not a Saleae clone.
+grep -q 'github.com/sipeed/SLogic' "$SLOGIC/ORIGIN"
+grep -q 'bf6b346e597d112f48102fe6a7b2318c6d7b49e2' "$SLOGIC/ORIGIN"
+grep -q 'sipeed/libsigrok' "$SLOGIC/ORIGIN"
+grep -q 'slogic-dev' "$SLOGIC/ORIGIN"
+# Connect Step 4: vendor "(5G)" + model "SLogic16 U3" + 16 channels D0–D15.
+grep -q '.name = "SLogic16U3"' "$SLOGIC/slogic/slogic16u3.c"
+grep -q '.product = "SLogic16 U3"' "$SLOGIC/slogic/slogic16u3.c"
+grep -q '{ 16, SLOGIC_MHZ(200) }' "$SLOGIC/slogic/slogic16u3.c"
+grep -q 'case SLOGIC_LINK_SUPER: return "5G"' "$SLOGIC/slogic/slogic_data.c"
+grep -q 'apply_link_name' "$SLOGIC/api.c"
+grep -q 'slogic_name_tag' "$SLOGIC/api.c"
+grep -q 'g_strdup_printf("(%s)", tag)' "$SLOGIC/api.c"
+grep -q 'channel_name = g_strdup_printf("D%d", i)' "$SLOGIC/api.c"
+# Stock Sipeed USB backend: libusb in slogic_usb.c. Not PVLA D3XX.
+grep -q 'libusb_bulk_transfer' "$SLOGIC/slogic/slogic_usb.c"
+grep -q 'slogic_capture_start' "$SLOGIC/protocol.c"
+if grep -Eiq 'FT_ReadPipe|D3XX|ftd3xx|0403:601f' "$SLOGIC/api.c" "$SLOGIC/protocol.c" "$SLOGIC/slogic/slogic_usb.c"; then
+	echo "FAIL: SLogic must keep Sipeed libusb, not PVLA D3XX" >&2
+	exit 1
+fi
+grep -q '(5G) SLogic16 U3 with 16 channels' "$ROOT/README.md"
+grep -q 'Sipeed SLogic Analyzer' "$ROOT/README.md"
+grep -q '(5G) SLogic16 U3 with 16 channels' "$ROOT/install-jetson.sh"
 echo "PASS scan strings: PVLA Alchitry Au V2 Ft+ (pvla) + SLogic16U3 (sipeed-slogic-analyzer)"
