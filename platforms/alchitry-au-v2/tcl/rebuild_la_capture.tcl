@@ -2,6 +2,7 @@
 # Same PR #18 PHY as loopback. No NeoRV32. SRAM only (do not --write-flash).
 # 8 ch / 200 MS/s packed wrapping counter = 50 Mword/s USB.
 # Cascaded 4 KiB FIFO36: start dump at occupancy >= 1024, WR-held 1024.
+# After that burst: hold WR, host OUT command, status IN, re-ARM. IOBUF 245.
 #
 # From platforms/alchitry-au-v2:
 #   vivado -mode batch -source tcl/rebuild_la_capture.tcl
@@ -36,6 +37,7 @@ add_files -fileset sources_1 [list \
     ./rtl/ft601/ft601_sync_fifo.v \
     ./rtl/ft601/ft601_reset.v \
     ./rtl/la/la_pattern.v \
+    ./rtl/la/la_pattern_cmp.v \
     ./rtl/la/la_fifo36_fwft.v \
     ./rtl/la/la_pingpong_bram.v \
     ./rtl/la/la_capture_core.v \

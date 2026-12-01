@@ -40,17 +40,19 @@ openFPGALoader --fpga-part xc7a35tftg256 --write-sram bitstreams/ft601_loopback_
 python3 host/ft601-loopback/ft601_loopback.py --backend d3xx --bytes 16384 --chunk-bytes 4096
 ```
 
-## LA capture (pattern → 4 KiB TX bursts → PulseView `.sr`)
+## LA capture (8-bit lock → one 4 KiB dump → status IN)
 
-Dedicated top, same PHY. Host IN only. Writes a sigrok v2 `.sr` (keep zips out of Project `docs/`).
+Dedicated top, same PHY, **IOBUF 245**. Not TX-forever: SRAM idles with WR held until the host OUTs an ARM word, dumps one 4 KiB occupancy burst (`queued>=1024`, xfer always), holds WR, clocks the next OUT, then status IN.
 
 ```bash
 vivado -mode batch -source tcl/rebuild_la_capture.tcl
 # bitstream: bitstreams/la_capture_top_v2.bit
 openFPGALoader --fpga-part xc7a35tftg256 --write-sram bitstreams/la_capture_top_v2.bit
-python3 host/ft601-capture/ft601_capture.py --backend d3xx --bytes 16384 --chunk-bytes 4096 \
-    --sr /tmp/au-la-counter.sr
+python3 host/ft601-capture/ft601_capture.py --backend d3xx --bytes 4096 --chunk-bytes 4096 \
+    --arm --pattern-byte 0x54 --sr /tmp/au-la-counter.sr
 ```
+
+Do not SRAM-load from the cloud VM. Update bot later. Never `--write-flash`.
 
 ## PVLA catalog IP (Block Design)
 

@@ -4,7 +4,7 @@ Catalog IP for the PulseView logic analyzer. Same packaging pattern as the NEORV
 
 **VLNV:** `greg676:user:pvla:1.0`
 
-Educational **4 / 8 / 16-channel packer**: N samples fill one 32-bit USB word. First board is **Alchitry Au V2 + Ft+ FT601**. PHY is the PR #18/#19 Lucid DATA-before-WR core with **4 KiB write bursts**. Default pads are **IOBUF 245** (real 32-bit inout, TX-only protocol, RX unused). `ALWAYS_DRIVE` is an escape hatch. NeoRV32 is not rewritten. No MIG. No QSPI.
+Educational **4 / 8 / 16-channel packer**: N samples fill one 32-bit USB word. First board is **Alchitry Au V2 + Ft+ FT601**. PHY is the PR #18/#19 Lucid DATA-before-WR core with **4 KiB write bursts**. Default pads are **IOBUF 245**: after each 4 KiB WR, hold WR, clock host OUT (opcode + pattern + trigger_line_pct), status IN, re-ARM. `ALWAYS_DRIVE` is a TX-only escape hatch. 8-bit packed-byte lock is in fabric; I2C/SPI/UART/Parallel PD-output stays host. NeoRV32 is not rewritten. No MIG. No QSPI.
 
 ## Add to a project
 

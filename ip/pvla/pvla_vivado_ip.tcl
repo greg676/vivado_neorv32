@@ -33,6 +33,7 @@ set file_list [list \
   [file join $au rtl/ft601/ft601_sync_fifo.v] \
   [file join $au rtl/ft601/ft601_reset.v] \
   [file join $au rtl/la/la_fifo36_fwft.v] \
+  [file join $au rtl/la/la_pattern_cmp.v] \
   [file join $ip_dir hdl/pvla_word_packer.v] \
   [file join $ip_dir hdl/pvla_clk_wiz.v] \
   [file join $ip_dir hdl/pvla_internal_src.v] \
@@ -280,7 +281,7 @@ ipx::add_file bd/bd.tcl [ipx::get_file_groups xilinx_blockdiagramautomation -of_
 #   CONFIG.PRIM_IN_FREQ 100.000  CONFIG.PRIMITIVE MMCM
 
 set_property previous_version_for_upgrade greg676:user:pvla:1.0 [ipx::current_core]
-set_property core_revision 13 [ipx::current_core]
+set_property core_revision 14 [ipx::current_core]
 
 ipx::create_xgui_files [ipx::current_core]
 ipx::update_checksums [ipx::current_core]
