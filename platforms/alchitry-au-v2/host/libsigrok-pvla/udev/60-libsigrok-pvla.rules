@@ -11,5 +11,10 @@ ACTION!="add|change", GOTO="libsigrok_pvla_end"
 SUBSYSTEM!="usb|usbmisc|usb_device", GOTO="libsigrok_pvla_end"
 
 ATTRS{idVendor}=="0403", ATTRS{idProduct}=="601f", ENV{ID_SIGROK}="1", MODE="0660", TAG+="uaccess"
+# Sipeed SLogic16U3 359f:3031 (same driver also Combo8 / SLogic32U3).
+ATTRS{idVendor}=="359f", ATTRS{idProduct}=="0300", ENV{ID_SIGROK}="1", MODE="0660", TAG+="uaccess"
+ATTRS{idVendor}=="359f", ATTRS{idProduct}=="3000", ENV{ID_SIGROK}="1", MODE="0660", TAG+="uaccess"
+ATTRS{idVendor}=="359f", ATTRS{idProduct}=="3031", ENV{ID_SIGROK}="1", MODE="0660", TAG+="uaccess"
+ATTRS{idVendor}=="359f", ATTRS{idProduct}=="3032", ENV{ID_SIGROK}="1", MODE="0660", TAG+="uaccess"
 
 LABEL="libsigrok_pvla_end"

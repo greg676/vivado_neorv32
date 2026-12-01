@@ -1,26 +1,35 @@
-# Icarus self-check for the Au LA packer + dual 4 KiB FWFT BRAM. No USB.
+# Icarus self-check for the Au LA packer + 4 KiB FWFT + wrapping 00 01 02 03.
+# No USB. -DICARUS selects the behavioral ping-pong (FIFO36 is synth-only).
 IVERILOG ?= iverilog
 VVP      ?= vvp
 PAT_RTL  := ../../rtl/la/la_pattern.v
-PP_RTL   := ../../rtl/la/la_pingpong_bram.v
+PP_RTL   := ../../rtl/la/la_pingpong_bram.v ../../rtl/la/la_fifo36_fwft.v
 CAP_RTL  := ../../rtl/la/la_capture_core.v ../../rtl/ft601/ft601_sync_fifo.v
+PVLA_SRC := ../../../../ip/pvla/hdl/pvla_internal_src.v
+PVLA_PK  := ../../../../ip/pvla/hdl/pvla_word_packer.v
+PVLA_TB  := ../../../../ip/pvla/scripts/tb_pvla_pack8_counter.v
 
 .PHONY: all test clean
 
 all: test
 
-test: tb_la_pattern.vvp tb_la_pingpong.vvp tb_la_pingpong_stream.vvp tb_la_pingpong_rate.vvp tb_la_capture_wr.vvp tb_la_capture_data.vvp
+test: tb_la_pattern.vvp tb_la_wrap_bytes.vvp tb_la_pingpong.vvp tb_la_pingpong_stream.vvp tb_la_pingpong_rate.vvp tb_la_capture_wr.vvp tb_la_capture_data.vvp tb_pvla_pack8_counter.vvp
 	$(VVP) tb_la_pattern.vvp
+	$(VVP) tb_la_wrap_bytes.vvp
 	$(VVP) tb_la_pingpong.vvp
 	$(VVP) tb_la_pingpong_stream.vvp
 	$(VVP) tb_la_pingpong_rate.vvp
 	$(VVP) tb_la_capture_wr.vvp
 	$(VVP) tb_la_capture_data.vvp
+	$(VVP) tb_pvla_pack8_counter.vvp
 
 IVFLAGS  := -g2012 -DICARUS
 
 tb_la_pattern.vvp: tb_la_pattern.v $(PAT_RTL)
 	$(IVERILOG) $(IVFLAGS) -o $@ tb_la_pattern.v $(PAT_RTL)
+
+tb_la_wrap_bytes.vvp: tb_la_wrap_bytes.v $(PAT_RTL)
+	$(IVERILOG) $(IVFLAGS) -o $@ tb_la_wrap_bytes.v $(PAT_RTL)
 
 tb_la_pingpong.vvp: tb_la_pingpong.v $(PP_RTL)
 	$(IVERILOG) $(IVFLAGS) -o $@ tb_la_pingpong.v $(PP_RTL)
@@ -36,6 +45,9 @@ tb_la_capture_wr.vvp: tb_la_capture_wr.v $(PAT_RTL) $(PP_RTL) $(CAP_RTL)
 
 tb_la_capture_data.vvp: tb_la_capture_data.v $(PAT_RTL) $(PP_RTL) $(CAP_RTL)
 	$(IVERILOG) $(IVFLAGS) -o $@ tb_la_capture_data.v $(PAT_RTL) $(PP_RTL) $(CAP_RTL)
+
+tb_pvla_pack8_counter.vvp: $(PVLA_TB) $(PVLA_SRC) $(PVLA_PK)
+	$(IVERILOG) $(IVFLAGS) -o $@ $(PVLA_TB) $(PVLA_SRC) $(PVLA_PK)
 
 clean:
 	rm -f *.vvp

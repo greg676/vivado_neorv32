@@ -2,7 +2,15 @@
 
 This unzip **is** the package. **One extract** on Jetson (`~/Downloads/vivado_neorv32-pvla`). Do not unzip another archive first. Do not clone default `main` (that is the NeoRV32 SoC). **SRAM only. No flash. No QSPI. No NeoRV32 rewrite.**
 
-GUI IP on the proven snapshot looked good (Vivado 2025.2 catalog load clean, IP synth 0 errors, Block Design GUI). Tree = [#33](https://github.com/greg676/vivado_neorv32/pull/33) snapshot + [#34](https://github.com/greg676/vivado_neorv32/pull/34) `4e97abc` D3XX PulseView.
+Wiki (screenshots, what works): **[docs/pvla.md](../docs/pvla.md)**. Package map: **[docs/pvla-package.md](../docs/pvla-package.md)**.
+
+| Layer | Source |
+|---|---|
+| Catalog IP (`ip/pvla`, BD wizard) | [#33](https://github.com/greg676/vivado_neorv32/pull/33)/[#35](https://github.com/greg676/vivado_neorv32/pull/35) GUI snapshot (`src/` copies so the catalog loads after unzip) |
+| Capture top (live SRAM path) | [#38](https://github.com/greg676/vivado_neorv32/pull/38) `7c6dceb` occupancy `queued>=1024`, xfer always |
+| Host | [#34](https://github.com/greg676/vivado_neorv32/pull/34) `ad9759c` + stacked [#39](https://github.com/greg676/vivado_neorv32/pull/39) `0a7373d` pattern/decoder applet |
+
+Not [#42](https://github.com/greg676/vivado_neorv32/pull/42) hard-trigger. Not [#41](https://github.com/greg676/vivado_neorv32/pull/41). **Do not merge this tree into `main`.**
 
 ## Map
 
@@ -24,11 +32,12 @@ git clone --branch pvla --single-branch --depth 1 \
 
 - Tree: https://github.com/greg676/vivado_neorv32/tree/pvla
 - Repo: https://github.com/greg676/vivado_neorv32.git
-- PRs: [#33](https://github.com/greg676/vivado_neorv32/pull/33) (GUI snapshot) · [#34](https://github.com/greg676/vivado_neorv32/pull/34) (`4e97abc`)
+- PRs: [#38](https://github.com/greg676/vivado_neorv32/pull/38) `7c6dceb` · [#34](https://github.com/greg676/vivado_neorv32/pull/34) `ad9759c` · [#39](https://github.com/greg676/vivado_neorv32/pull/39) `0a7373d` · catalog [#33](https://github.com/greg676/vivado_neorv32/pull/33)/[#35](https://github.com/greg676/vivado_neorv32/pull/35)
+- Zip: https://github.com/greg676/vivado_neorv32/archive/refs/tags/pvla.zip
 
-## 1. Proven snapshot (#33)
+## 1. Catalog IP (#33 / #35)
 
-Gregory’s tested zip `pvla-snapshot-fixed-2026-11-28-1025` = commit `56434d3` (`fix/pvla-ip-2025-2`). Tag README Tcl is on top of that IP/RTL. **Do not merge #33 into `main`.**
+Gregory’s tested zip `pvla-snapshot-fixed-2026-11-28-1025` = commit `56434d3` (`fix/pvla-ip-2025-2`). **`ip/pvla` (including `src/` PHY copies) is still that GUI tree** so Block Design catalog loads after unzip. Live capture RTL is **not** that zip — it is [#38](https://github.com/greg676/vivado_neorv32/pull/38) `7c6dceb`. **Do not merge this snapshot into `main`.**
 
 | Item | Value |
 |---|---|
@@ -101,7 +110,7 @@ Never `--write-flash`, `-f`, `.mcs`, `write_cfgmem`, or QSPI. Reload SRAM each t
 
 Vivado equivalent: `vivado -mode batch -source tcl/program_ram.tcl -tclargs bitstreams/la_capture_top_v2.bit` from `platforms/alchitry-au-v2`.
 
-## 6. PR #34 D3XX wrapper notes (`4e97abc`)
+## 6. PR #34 D3XX wrapper notes (`ad9759c`) + #39 applet
 
 `pulseview-pvla` / `sigrok-cli-pvla` put `~/ft601-host/d3xx/unpack/linux-arm-v8` on `LD_LIBRARY_PATH` and set `FTD3XX_LIB`. Overlay `d3xx_bind` also `dlopen`s that path. `exec /usr/bin/pulseview` (Desktop-safe).
 
@@ -115,7 +124,7 @@ Vivado equivalent: `vivado -mode batch -source tcl/program_ram.tcl -tclargs bits
 | Drain URBs | Wait for `LIBUSB_TRANSFER_CANCELLED` before `free_usb_urbs` (second Run SIGSEGV) |
 | Stop | Never `pvla_acquisition_stop` from `usb_transfer_cb` (SIGABRT `usbi_mutex_lock`) |
 
-Vanilla `d7b6806` opened with flag `1` and streamed 4 KiB → SIGSEGV, then `FT_ReadPipeAsync start failed`. `4e97abc` is the overlay this zip ships.
+Vanilla `d7b6806` opened with flag `1` and streamed 4 KiB → SIGSEGV, then `FT_ReadPipeAsync start failed`. This zip ships [#34](https://github.com/greg676/vivado_neorv32/pull/34) `ad9759c` (OPEN_BY_INDEX `0x10`, 4 KiB FPGA burst) plus [#39](https://github.com/greg676/vivado_neorv32/pull/39) `0a7373d` one-shot pattern/decoder applet.
 
 ## 7. Jetson worker (later)
 

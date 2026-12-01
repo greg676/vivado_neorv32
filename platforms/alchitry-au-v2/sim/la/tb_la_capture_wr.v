@@ -38,7 +38,7 @@ module tb_la_capture_wr;
     initial begin
         repeat (8) @(posedge ft_clk);
         rst <= 1'b0;
-        for (i = 0; i < 3000; i = i + 1)
+        for (i = 0; i < 8000; i = i + 1)
             @(posedge ft_clk);
         $display("tb_la_capture_wr wr_count=%0d tx_active=%0d ovf=%0d",
                  wr_count, tx_active, overflow_sticky);

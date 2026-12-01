@@ -2,7 +2,9 @@
 
 Vivado IP that samples 1–8 LVCMOS33 probes in the FPGA and streams them to **PulseView** (libsigrok). First PHY is the Alchitry **Ft+** FT601 SuperSpeed FIFO. This is not AMD ILA / Vivado Hardware Manager.
 
-This tree is **PVLA / FT601 only**. NeoRV32, LOOM, and other projects are not in this snapshot. **Start at [human/README.md](human/README.md)** (Tcl map, bitstream, `pulseview-pvla`, SRAM only, #34 D3XX notes). This unzip **is** the package — one extract; do not unzip another archive first. Build or copy the Au `.bit`, then load **SRAM** (never QSPI).
+This tree is **PVLA / FT601 only**. NeoRV32, LOOM, and other projects are not in this snapshot. Wiki: **[docs/pvla.md](docs/pvla.md)**. Step-by-step: **[human/README.md](human/README.md)** (Tcl map, bitstream, `pulseview-pvla`, SRAM only, D3XX). This unzip **is** the package — one extract. FPGA is [#38](https://github.com/greg676/vivado_neorv32/pull/38) `7c6dceb` capture top. Host is [#34](https://github.com/greg676/vivado_neorv32/pull/34) `ad9759c` + [#39](https://github.com/greg676/vivado_neorv32/pull/39) `0a7373d`. Catalog IP is the [#33](https://github.com/greg676/vivado_neorv32/pull/33)/[#35](https://github.com/greg676/vivado_neorv32/pull/35) GUI snapshot (`ip/pvla` with `src/`). Not `main`. Never flash.
+
+Alchitry-listed zip: https://github.com/greg676/vivado_neorv32/archive/refs/tags/pvla.zip
 
 ## Unzip → Vivado Tcl → SRAM → D3XX (Au)
 
@@ -80,6 +82,7 @@ Ft+ stays on top. Bottom is the instrument. **SRAM / RAM bitstream only** — ne
 
 | Path | What |
 |---|---|
+| [`docs/pvla.md`](docs/pvla.md) | Wiki: what it is, BD tutorial screenshots, Alchitry zip URL |
 | [`human/`](human/README.md) | Enterprise TOC: Tcl, bitstream, `pulseview-pvla`, SRAM only, D3XX wrapper notes |
 | [`ip/pvla/`](https://github.com/greg676/vivado_neorv32/tree/pvla/ip/pvla) | Catalog IP `greg676:user:pvla:1.0` (BD GUI, 1–8 channels, Ft+ XDC scoped to the IP) |
 | [`platforms/alchitry-au-v2/`](https://github.com/greg676/vivado_neorv32/tree/pvla/platforms/alchitry-au-v2) | Proven Au PHY + 335 MiB/s capture |

@@ -1,5 +1,7 @@
 # Recreates the Au V2 LA capture bitstream (xc7a35t + Ft+ V2).
 # Same PR #18 PHY as loopback. No NeoRV32. SRAM only (do not --write-flash).
+# 8 ch / 200 MS/s packed wrapping counter = 50 Mword/s USB.
+# Cascaded 4 KiB FIFO36: start dump at occupancy >= 1024, WR-held 1024.
 #
 # From platforms/alchitry-au-v2:
 #   vivado -mode batch -source tcl/rebuild_la_capture.tcl
@@ -26,6 +28,7 @@ puts "FT601 Au LA capture project"
 puts "  pinout : $ft601_pinout (published Au Ft+ V2)"
 puts "  mode   : $ft601_mode"
 puts "  part   : $part"
+puts "  rate   : 8 ch / 200 MS/s / 50 Mword/s USB"
 
 create_project -force $project_name $project_dir -part $part
 
