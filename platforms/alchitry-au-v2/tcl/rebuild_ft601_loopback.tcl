@@ -7,7 +7,7 @@
 # Optional:
 #   set ft601_mode "LOOPBACK"   ;# or "TX_ONLY" / "RX_ONLY"
 #   set skip_impl  1
-#   set part "xc7a35tftg256-1"  ;# CSG324 not installed on this Vivado
+#   set part "xc7a35tftg256-1"  ;# gj-007: CSG324 not installed
 #
 if {![info exists ft601_pinout]} {
     set ft601_pinout "v2"
@@ -18,7 +18,7 @@ if {![info exists ft601_mode]} {
 
 set project_name "ft601_loopback_au"
 set project_dir  "./vivado_project_ft601"
-# Published Au V2 is CSG324; this tree builds FTG256. Same V2 XDC balls
+# Published Au V2 is CSG324; gj-007 Vivado has FTG256. Same V2 XDC balls
 # are user I/O on FTG256 (P-side MRCC D4 for ft_clk).
 if {![info exists part]} {
     set part "xc7a35tftg256-1"

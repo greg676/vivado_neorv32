@@ -2,9 +2,11 @@
 // Two 4 KiB banks as one 8 KiB FWFT FIFO in front of the PR #18 PHY.
 // Sampler enable is wr_ready (occupancy), never TXE.
 //
+// 14:51 dump: xfer = !empty0 && !full1 always (fills f1). tx_valid =
+// !empty1. Capture core starts dump at queued >= 1024 (not
+// filled[rd_bank] && pp_valid — that was 04806aa 0 USB).
 // Synth: two FIFO36E1 FWFT cascaded (1024x32 each). Icarus: behavioral
-// dual-BRAM with the same ports. Live TXE only pops the dump word; ADDRB
-// lives inside the FIFO primitive.
+// dual-BRAM with the same ports. ADDRB lives in the FIFO.
 module la_pingpong_bram #(
     parameter integer WORDS = 1024
 ) (
@@ -145,25 +147,27 @@ module la_pingpong_bram #(
     assign tx_last     = tx_valid && (beat == 10'd1023);
 
     la_fifo36_fwft u_f0 (
-        .clk   (clk),
-        .rst   (rst),
-        .din   (wr_data),
-        .wr_en (push),
-        .full  (full0),
-        .dout  (mid),
-        .rd_en (xfer),
-        .empty (empty0)
+        .wr_clk (clk),
+        .rd_clk (clk),
+        .rst    (rst),
+        .din    (wr_data),
+        .wr_en  (push),
+        .full   (full0),
+        .dout   (mid),
+        .rd_en  (xfer),
+        .empty  (empty0)
     );
 
     la_fifo36_fwft u_f1 (
-        .clk   (clk),
-        .rst   (rst),
-        .din   (mid),
-        .wr_en (xfer),
-        .full  (full1),
-        .dout  (tx_data),
-        .rd_en (pop),
-        .empty (empty1)
+        .wr_clk (clk),
+        .rd_clk (clk),
+        .rst    (rst),
+        .din    (mid),
+        .wr_en  (xfer),
+        .full   (full1),
+        .dout   (tx_data),
+        .rd_en  (pop),
+        .empty  (empty1)
     );
 
     always @(posedge clk) begin
