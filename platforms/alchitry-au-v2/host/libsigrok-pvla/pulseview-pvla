@@ -1,6 +1,7 @@
 #!/bin/sh
 # PulseView 0.4.2 with the rebuilt libsigrok that contains the pvla driver.
-# Keep the distro pulseview binary. Do not upgrade past 0.4.2.
+# Prefer PREFIX/bin/pulseview (PNG toolbar + PVLA trigger). Else distro 0.4.2.
+# Do not apt-upgrade past 0.4.2.
 set -eu
 SRC=$0
 if command -v readlink >/dev/null 2>&1; then
@@ -40,7 +41,16 @@ if [ -z "${FTD3XX_LIB:-}" ] && [ -f "$D3XX_DIR/libftd3xx.so" ]; then
 	export FTD3XX_LIB="$D3XX_DIR/libftd3xx.so"
 fi
 export LD_LIBRARY_PATH="$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+if [ -z "${PVLA_TRIGGER_APPLET:-}" ] && [ -x "$HERE/pvla-trigger/pvla-trigger-applet" ]; then
+	export PVLA_TRIGGER_APPLET="$HERE/pvla-trigger/pvla-trigger-applet"
+fi
+# Prefer the 0.4.2 rebuild (durable PNG icons + PVLA trigger popup).
+if [ -x "$PREFIX/bin/pulseview" ]; then
+	PV_BIN="$PREFIX/bin/pulseview"
+else
+	PV_BIN=pulseview
+fi
 # -c / --clean: do not restore last session from ~/.local/share/pulseview.
 # Stock Add decoder popup. Do not pass -s / a .pvs. Do not wipe the shared
 # session dir (stock pulseview for the other LAs uses it).
-exec pulseview -c "$@"
+exec "$PV_BIN" -c "$@"

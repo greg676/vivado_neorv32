@@ -11,7 +11,7 @@ Named PulseView **0.4.2** / libsigrok **0.5.2** hardware driver so Connect → S
 | IN | D3XX overlapped **4 KiB** (`SetStreamPipe` = FPGA 1024-word TX burst). 256 KiB stream deadlocks: chip FIFO is 4 KiB×2, FPGA holds WR until TXE. |
 | Channels | D0–D7 @ 200 MHz advertised |
 
-Stock Ubuntu PulseView does **not** know this VID/PID. Rebuild libsigrok 0.5.2 with this overlay; keep the distro PulseView 0.4.2 binary.
+Stock Ubuntu PulseView does **not** know this VID/PID. Rebuild libsigrok 0.5.2 with this overlay. `install-jetson.sh` also rebuilds PulseView **0.4.2** into `~/.local/pvla-sigrok/bin/pulseview` so the main toolbar has **PNG icons + tooltips** (Add decoder, Configure Channels, Show Cursors) and a **PVLA-only** sequential trigger button. Distro `/usr/bin/pulseview` is unchanged; do not apt-upgrade past 0.4.2. `fx2lafw` and `sipeed-slogic-analyzer` keep stock USB backends (no trigger applet).
 
 ```bash
 make test
@@ -50,5 +50,18 @@ Offline check (no hardware; this is the only `-s` example):
 sigrok-cli -i session/counter.sr \
   -P parallel:d0=D0:d1=D1:d2=D2:d3=D3:d4=D4:d5=D5:d6=D6:d7=D7
 ```
+
+## Toolbar icons + sequential trigger (PVLA only)
+
+Distro PulseView 0.4.2 shows **blank** main-toolbar buttons: SVG/`fromTheme` icons fail on Jetson Yaru. After the 0.4.2 rebuild:
+
+| Button | Tooltip | Action |
+|---|---|---|
+| Add decoder | Add protocol decoder | Stock decoder list (not auto-Parallel) |
+| Sequential trigger | Sequential trigger (PVLA) | Undocked stage table. **Hidden** for `fx2lafw` / `sipeed-slogic-analyzer` |
+| Configure Channels | Configure Channels | Enable/disable traces (this is not trigger) |
+| Show Cursors | Show Cursors | Time cursors |
+
+The popup saves `~/.local/share/pulseview/pvla-trigger-recipe.json` (lock channel/edge, stabilize N, capture ratio, stages 0–7). FPGA sequencer / FT601 OUT / 4 KiB headers / Run continuous are **not** in this cut. Standalone: `./pvla-trigger/pvla-trigger-applet --driver pvla`.
 
 Does not flash. Does not rewrite NeoRV32. SRAM Au bitstream is unchanged.

@@ -49,6 +49,13 @@ fi
 make -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
 make install
 
+# PNG toolbar + PVLA trigger popup. Distro /usr/bin/pulseview stays if this fails.
+if [ "${PVLA_SKIP_PULSEVIEW:-}" != "1" ]; then
+	if ! sh "$HERE/install-pulseview.sh"; then
+		echo "warn: PulseView 0.4.2 rebuild skipped (need Qt5/cmake/libsigrokcxx). Distro binary keeps blank SVG toolbar icons." >&2
+	fi
+fi
+
 echo
 echo "Installed libsigrok $VER + pvla + sipeed-slogic-analyzer to $PREFIX"
 echo
@@ -56,7 +63,8 @@ echo "  export LD_LIBRARY_PATH=$PREFIX/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH
 echo "  $HERE/sigrok-cli-pvla --list-supported | grep pvla"
 echo "  $HERE/sigrok-cli-pvla -d pvla --scan"
 echo "  $HERE/sigrok-cli-pvla -L   # uart i2c spi parallel pvla_counter"
-echo "  $HERE/pulseview-pvla   # LD_LIBRARY_PATH includes ~/ft601-host/d3xx/unpack/linux-arm-v8"
+echo "  $HERE/pulseview-pvla   # PREFIX/bin/pulseview if rebuilt; else distro 0.4.2"
+echo "  $HERE/pvla-trigger/pvla-trigger-applet --driver pvla   # undocked trigger (pvla only)"
 echo
 echo "PulseView Connect Step 1 (SIGROK_DRIVER_LIST, not --driver):"
 echo "  fx2lafw                    # cheap 8-bit 24 MHz stock driver id"
