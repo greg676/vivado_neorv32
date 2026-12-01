@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""FT601 LA capture: host IN of packed 8-bit samples, write PulseView .sr.
+"""FT601 LA capture: ARM OUT → 4 KiB dump → QUERY OUT → status IN.
 
 FPGA streams four 8-bit samples per 32-bit FT601 word through the PR #18
-4 KiB PHY (DATA-before-WR). Host IN only. Hardware uses libusb first; D3XX
-is the Jetson path (FTD3XX_LIB). --self-test needs neither.
+4 KiB PHY (DATA-before-WR), then holds WR. Host OUT is one 32-bit word
+(BE=0xF): magic 0x50 | trigger_line_pct | pattern | opcode. Status IN is
+one 32-bit word. --arm talks to the hard-trigger bitstream. Omit --arm
+only against live TX-only SRAM 7c6dceb. --self-test needs no USB.
 """
 
 from __future__ import annotations
@@ -26,6 +28,34 @@ SAMPLE_RATE_HZ = 100_000_000
 DEFAULT_PROBES = ("D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7")
 SRC_COUNTER = 0
 SRC_WALKING = 1
+CMD_MAGIC = 0x50
+CMD_ABORT = 0x00
+CMD_ARM = 0x01
+CMD_QUERY = 0x02
+
+
+def pack_out_cmd(opcode: int, pattern: int, pct: int = 50) -> bytes:
+    """One LE USB word, BE=0xF. opcode 0=ABORT 1=ARM 2=QUERY."""
+    pct_u = max(0, min(100, int(pct)))
+    word = (
+        (int(opcode) & 0xFF)
+        | ((int(pattern) & 0xFF) << 8)
+        | (pct_u << 16)
+        | (CMD_MAGIC << 24)
+    )
+    return word.to_bytes(4, "little")
+
+
+def unpack_status(word: int) -> dict:
+    idx = (word >> 16) & 0xFFFF
+    return {
+        "locked": bool(word & 1),
+        "overflow": bool(word & 2),
+        "dumped": bool(word & 4),
+        "will_arm": bool(word & 8),
+        "pattern": (word >> 8) & 0xFF,
+        "lock_index": None if idx == 0xFFFF else idx,
+    }
 
 
 def pack_word(s0: int, s1: int, s2: int, s3: int) -> int:
@@ -150,6 +180,19 @@ def self_test() -> int:
         print("self-test: walking word 0 packing is wrong", file=sys.stderr)
         return 1
 
+    arm = pack_out_cmd(CMD_ARM, 0x54, 50)
+    if arm != bytes([CMD_ARM, 0x54, 50, CMD_MAGIC]):
+        print(f"self-test: OUT packet {arm!r}", file=sys.stderr)
+        return 1
+    st = unpack_status(0x0054_54_01)
+    if not st["locked"] or st["pattern"] != 0x54 or st["lock_index"] != 0x54:
+        print(f"self-test: status parse {st}", file=sys.stderr)
+        return 1
+    miss = unpack_status(0xFFFF_00_00)
+    if miss["locked"] or miss["lock_index"] is not None:
+        print(f"self-test: unlocked status {miss}", file=sys.stderr)
+        return 1
+
     samples = bytes([i & 0xFF for i in range(64)])
     with tempfile.TemporaryDirectory() as tmp:
         sr_path = os.path.join(tmp, "counter.sr")
@@ -227,13 +270,21 @@ def run_hw(args: argparse.Namespace) -> int:
     bytes_done = 0
     payload = bytearray()
     first_words: List[int] = []
+    last_status = None
     t0 = time.perf_counter()
 
     try:
         while bytes_done < args.bytes:
             this = min(chunk, (args.bytes - bytes_done) // WORD)
             try:
+                if args.arm:
+                    dev.write(pack_out_cmd(CMD_ARM, args.pattern_byte, args.trig_pct))
                 raw = dev.read(this * WORD)
+                if args.arm:
+                    dev.write(pack_out_cmd(CMD_QUERY, args.pattern_byte, args.trig_pct))
+                    st_raw = dev.read(WORD)
+                    if len(st_raw) == WORD:
+                        last_status = unpack_status(int.from_bytes(st_raw, "little"))
             except RuntimeError as exc:
                 print(f"error: {exc}", file=sys.stderr)
                 break
@@ -262,7 +313,10 @@ def run_hw(args: argparse.Namespace) -> int:
             words, source, start_sample=start_sample
         )
 
-    print("mode        : la-capture (host IN, 4 KiB PHY bursts)")
+    print("mode        : la-capture (ARM/QUERY OUT, 4 KiB dump, status IN)"
+          if args.arm else "mode        : la-capture (host IN, 4 KiB PHY bursts)")
+    if last_status is not None:
+        print(f"status      : {last_status}")
     print(f"first_8     : {fmt_first8(first_words)}")
     print(f"bytes       : {bytes_done}")
     print(f"samples     : {len(samples)}")
@@ -310,6 +364,12 @@ def main() -> int:
     p.add_argument("--sr", metavar="FILE", help="write sigrok v2 PulseView session")
     p.add_argument("--rate", type=int, default=SAMPLE_RATE_HZ)
     p.add_argument("--self-test", action="store_true")
+    p.add_argument("--arm", action="store_true",
+                   help="OUT ARM, IN 4 KiB, OUT QUERY, IN status (hard-trigger PHY)")
+    p.add_argument("--pattern-byte", type=lambda s: int(s, 0), default=0x54,
+                   help="8-bit fabric compare value (default 0x54)")
+    p.add_argument("--trig-pct", type=int, default=50,
+                   help="trigger_line_pct 0-100 (stored; host cursor)")
     args = p.parse_args()
     if args.self_test:
         return self_test()

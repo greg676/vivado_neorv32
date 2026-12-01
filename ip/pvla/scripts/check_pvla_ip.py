@@ -115,6 +115,8 @@ def main() -> int:
     must_exist(AU / "rtl" / "ft601" / "ft601_sync_fifo.v")
     must_exist(AU / "rtl" / "ft601" / "ft601_reset.v")
     must_exist(AU / "rtl" / "la" / "la_fifo36_fwft.v")
+    must_exist(AU / "rtl" / "la" / "la_pattern_cmp.v")
+    must_exist(AU / "rtl" / "la" / "la_capture_core.v")
 
     phy = (AU / "rtl" / "ft601" / "ft601_sync_fifo.v").read_text()
     if "ALWAYS_DRIVE" not in phy:
@@ -188,8 +190,14 @@ def main() -> int:
     if ".ALWAYS_DRIVE   (C_PAD_MODE)" not in cap and "ALWAYS_DRIVE   (C_PAD_MODE)" not in cap:
         if "C_PAD_MODE" not in cap or "ALWAYS_DRIVE" not in cap:
             err("pvla_capture.v must pass C_PAD_MODE as PHY ALWAYS_DRIVE")
-    if "rx_ready (1'b0)" not in cap and ".rx_ready (1'b0)" not in cap:
-        err("pvla_capture.v must keep RX unused (rx_ready=0) for TX-only host IN")
+    if "la_pattern_cmp" not in cap:
+        err("pvla_capture.v must instantiate 8-bit packed-byte compare")
+    if "rx_ready (rx_ready_r)" not in cap and ".rx_ready (rx_ready_r)" not in cap:
+        err("pvla_capture.v must clock host OUT (rx_ready from control FSM)")
+    if "8'h50" not in cap:
+        err("pvla_capture.v missing OUT packet magic 0x50")
+    if "ST_STATUS" not in cap:
+        err("pvla_capture.v must send status IN after host OUT")
     if "TX_BURST_WORDS" not in cap:
         err("pvla_capture.v must set TX_BURST_WORDS (4 KiB bursts)")
     if "la_fifo36_fwft" not in cap:
@@ -203,7 +211,7 @@ def main() -> int:
     cap_code = "\n".join(
         ln.split("//", 1)[0] for ln in cap.splitlines() if not ln.lstrip().startswith("//")
     )
-    if "dump_hold" in cap_code or "dump_s" in cap_code:
+    if "dump_hold" in cap_code or re.search(r"\bdump_s\b", cap_code):
         err("pvla_capture.v must not freeze packer/xfer (16:20 dump_hold 0 USB)")
     if "u_b0" in cap:
         err("pvla_capture.v must not use independent-bank dump (0 USB samples on live Au)")
@@ -217,6 +225,18 @@ def main() -> int:
         err("pvla_capture.v must not use the old echo FWFT starve path")
     if "la_capture_ctrl" in cap:
         err("pvla_capture.v must not pull the old platinum echo stack")
+
+    live = (AU / "rtl" / "la" / "la_capture_core.v").read_text()
+    if ".ALWAYS_DRIVE   (1)" in live or ".ALWAYS_DRIVE (1)" in live:
+        err("la_capture_core.v must IOBUF (ALWAYS_DRIVE=0) so host OUT can land")
+    if "rx_ready (1'b0)" in live or ".rx_ready (1'b0)" in live:
+        err("la_capture_core.v must accept host OUT (not TX-only rx_ready=0)")
+    if "queued >= 12'd1024" not in live:
+        err("la_capture_core.v must start dump at queued >= 1024")
+    if "la_pattern_cmp" not in live:
+        err("la_capture_core.v must compare packed D0-D7 in fabric")
+    if "ST_STATUS" not in live:
+        err("la_capture_core.v must status IN after host OUT")
 
     timing = (IP / "xdc" / "ftplus_ft601_timing.xdc").read_text()
     if "0.900" not in timing:
@@ -239,6 +259,7 @@ def main() -> int:
         "xgui/pvla_v1_0.tcl", "SCOPED_TO_REF",
         "alchitry-au-v2/rtl/ft601/ft601_sync_fifo.v",
         "alchitry-au-v2/rtl/la/la_fifo36_fwft.v",
+        "alchitry-au-v2/rtl/la/la_pattern_cmp.v",
         "hdl/pvla_word_packer.v", "hdl/pvla_clk_wiz.v", "hdl/pvla_internal_src.v",
         "4 ch (8 samples/word)", "IOBUF 245",
         "400 MS/s (4ch)", "200 MS/s (8ch)", "100 MS/s (16ch)",
@@ -321,7 +342,7 @@ def main() -> int:
     print(f"  IP dir : {IP}")
     print("  VLNV   : greg676:user:pvla:1.0")
     print("  Packer : 4/8/16 ch -> 32-bit USB word (visible RTL)")
-    print("  PHY    : Au PR #18/#19 Lucid WR, 4 KiB, IOBUF default, RX unused")
+    print("  PHY    : Au PR #18/#19 Lucid WR, 4 KiB, IOBUF default, OUT cmd + status IN")
     print("  XDC    : PT_ALPHA / PT_V2 / AU_V2 DATA[0:13] match pin maps")
     dump_catalog_gaps()
     return 0

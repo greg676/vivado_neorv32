@@ -2,11 +2,13 @@
 // Dedicated 8-channel LA capture top for Alchitry Au V2 + Ft+.
 // Same FT601 pads as the 245 loopback. Does not instantiate NeoRV32.
 // Cascaded FIFO36E1 (8 KiB) in front of the PR #18 PHY. Dump starts at
-// occupancy >= 1024 (14:31 live wrap), WR-held 1024. Sampler never stalls
+// occupancy >= 1024 (14:51 live wrap), WR-held 1024. Sampler never stalls
 // on TXE. Packed wrapping 8-bit counter at 8 ch / 200 MS/s = 50 Mword/s
 // USB (one word / 2 ft_clk). Independent-bank dump is not used.
 //
-// SOURCE: 0 = wrapping 8-bit counter, 1 = walking-one.
+// IOBUF 245: after each 4 KiB WR, hold WR, clock host OUT (ARM/QUERY),
+// status IN, optional re-ARM. 8-bit packed-byte lock in fabric. Not
+// TX-forever. SOURCE: 0 = wrapping 8-bit counter, 1 = walking-one.
 module la_capture_top #(
     parameter [1:0] SOURCE = 2'd0
 ) (
@@ -44,6 +46,8 @@ module la_capture_top #(
     wire       fifo_empty;
     wire       tx_active;
     wire [1:0] source_sel;
+    wire       armed;
+    wire       locked;
 
     la_capture_core #(
         .SOURCE (SOURCE)
@@ -60,7 +64,9 @@ module la_capture_top #(
         .overflow_sticky (overflow_sticky),
         .fifo_empty      (fifo_empty),
         .tx_active       (tx_active),
-        .source_sel      (source_sel)
+        .source_sel      (source_sel),
+        .armed           (armed),
+        .locked          (locked)
     );
 
     reg [24:0] blink_board;
@@ -76,7 +82,8 @@ module la_capture_top #(
     assign led[3] = tx_active;
     assign led[4] = fifo_empty;
     assign led[5] = overflow_sticky;
-    assign led[6] = source_sel[0];
-    assign led[7] = source_sel[1];
+    assign led[6] = armed;
+    assign led[7] = locked;
+    (* keep = "true" *) wire [1:0] source_sel_keep = source_sel;
 
 endmodule

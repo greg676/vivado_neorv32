@@ -3,8 +3,9 @@
 IVERILOG ?= iverilog
 VVP      ?= vvp
 PAT_RTL  := ../../rtl/la/la_pattern.v
+CMP_RTL  := ../../rtl/la/la_pattern_cmp.v
 PP_RTL   := ../../rtl/la/la_pingpong_bram.v ../../rtl/la/la_fifo36_fwft.v
-CAP_RTL  := ../../rtl/la/la_capture_core.v ../../rtl/ft601/ft601_sync_fifo.v
+CAP_RTL  := ../../rtl/la/la_capture_core.v ../../rtl/ft601/ft601_sync_fifo.v $(CMP_RTL)
 PVLA_SRC := ../../../../ip/pvla/hdl/pvla_internal_src.v
 PVLA_PK  := ../../../../ip/pvla/hdl/pvla_word_packer.v
 PVLA_TB  := ../../../../ip/pvla/scripts/tb_pvla_pack8_counter.v
@@ -13,7 +14,7 @@ PVLA_TB  := ../../../../ip/pvla/scripts/tb_pvla_pack8_counter.v
 
 all: test
 
-test: tb_la_pattern.vvp tb_la_wrap_bytes.vvp tb_la_pingpong.vvp tb_la_pingpong_stream.vvp tb_la_pingpong_rate.vvp tb_la_capture_wr.vvp tb_la_capture_data.vvp tb_pvla_pack8_counter.vvp
+test: tb_la_pattern.vvp tb_la_wrap_bytes.vvp tb_la_pingpong.vvp tb_la_pingpong_stream.vvp tb_la_pingpong_rate.vvp tb_la_capture_wr.vvp tb_la_capture_data.vvp tb_la_pattern_cmp.vvp tb_la_hard_trig.vvp tb_pvla_pack8_counter.vvp
 	$(VVP) tb_la_pattern.vvp
 	$(VVP) tb_la_wrap_bytes.vvp
 	$(VVP) tb_la_pingpong.vvp
@@ -21,6 +22,8 @@ test: tb_la_pattern.vvp tb_la_wrap_bytes.vvp tb_la_pingpong.vvp tb_la_pingpong_s
 	$(VVP) tb_la_pingpong_rate.vvp
 	$(VVP) tb_la_capture_wr.vvp
 	$(VVP) tb_la_capture_data.vvp
+	$(VVP) tb_la_pattern_cmp.vvp
+	$(VVP) tb_la_hard_trig.vvp
 	$(VVP) tb_pvla_pack8_counter.vvp
 
 IVFLAGS  := -g2012 -DICARUS
@@ -45,6 +48,12 @@ tb_la_capture_wr.vvp: tb_la_capture_wr.v $(PAT_RTL) $(PP_RTL) $(CAP_RTL)
 
 tb_la_capture_data.vvp: tb_la_capture_data.v $(PAT_RTL) $(PP_RTL) $(CAP_RTL)
 	$(IVERILOG) $(IVFLAGS) -o $@ tb_la_capture_data.v $(PAT_RTL) $(PP_RTL) $(CAP_RTL)
+
+tb_la_pattern_cmp.vvp: tb_la_pattern_cmp.v $(CMP_RTL)
+	$(IVERILOG) $(IVFLAGS) -o $@ tb_la_pattern_cmp.v $(CMP_RTL)
+
+tb_la_hard_trig.vvp: tb_la_hard_trig.v $(PAT_RTL) $(PP_RTL) $(CAP_RTL)
+	$(IVERILOG) $(IVFLAGS) -o $@ tb_la_hard_trig.v $(PAT_RTL) $(PP_RTL) $(CAP_RTL)
 
 tb_pvla_pack8_counter.vvp: $(PVLA_TB) $(PVLA_SRC) $(PVLA_PK)
 	$(IVERILOG) $(IVFLAGS) -o $@ $(PVLA_TB) $(PVLA_SRC) $(PVLA_PK)

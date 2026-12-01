@@ -3,8 +3,10 @@
 // 4 KiB ping-pong -> Lucid WR PHY. MMCM 400/200/100 clocks the nibble /
 // byte / halfword shifters.
 //
-// C_PHY=0 FT601  — ft601_sync_fifo, TX_BURST_WORDS=1024, rx_ready=0
-//                  C_PAD_MODE 0 = IOBUF 245 (default)  1 = ALWAYS_DRIVE
+// C_PHY=0 FT601  — ft601_sync_fifo, TX_BURST_WORDS=1024
+//                  C_PAD_MODE 0 = IOBUF 245 (default): host OUT command,
+//                  one 4 KiB dump, status IN, re-ARM. Not TX-forever.
+//                  C_PAD_MODE 1 = ALWAYS_DRIVE escape (old TX-only)
 // C_PHY=1 STREAM — 32-bit AXI-Stream master
 //
 // One sample per samp_clk/C_SAMPLE_DIV. N samples fill one 32-bit USB word.
@@ -86,7 +88,18 @@ module pvla_capture #(
     reg        done_r;
     reg [C_NUM_CH-1:0] probe_d;
     wire       edge0 = probe_i[0] & ~probe_d[0];
-    wire       auto_run = (C_HAS_AXI == 0);
+    // IOBUF 245 waits for host OUT. ALWAYS_DRIVE / STREAM still auto-run.
+    wire       ft_bidir = (C_PHY == 0) && (C_PAD_MODE == 0);
+    wire       auto_run = (C_HAS_AXI == 0) && !ft_bidir;
+    reg        fill_cap;
+    (* ASYNC_REG = "TRUE" *) reg [1:0] fill_s;
+    always @(posedge samp_clk) begin
+        if (samp_rst)
+            fill_s <= 2'b00;
+        else
+            fill_s <= {fill_s[0], fill_cap};
+    end
+    wire fill_samp = fill_s[1];
     wire [1:0] src_eff = (C_INPUT_PATH != 0) ? SRC_PROBE : source_r;
 
     always @(posedge samp_clk) begin
@@ -112,6 +125,10 @@ module pvla_capture #(
                 end
                 if (cmd_data[CMD_TRIG])
                     trig_r <= 1'b1;
+            end else if (ft_bidir) begin
+                armed_r <= fill_samp;
+                if (fill_samp)
+                    done_r <= 1'b0;
             end else if (armed_r && !trig_r && (src_eff == SRC_PROBE) && edge0) begin
                 trig_r <= 1'b1;
             end else if (auto_run) begin
@@ -122,7 +139,6 @@ module pvla_capture #(
 
     assign source_sel = src_eff;
     assign armed      = armed_r;
-    assign triggered  = trig_r || (src_eff != SRC_PROBE && armed_r);
     assign cap_done   = done_r;
 
     // ── sample strobe: samp_clk / C_SAMPLE_DIV ───────────────────
@@ -267,9 +283,18 @@ module pvla_capture #(
 
     // ── 4 KiB ping-pong: 14:51 queued >= 1024, xfer always ──
     // 04806aa filled[rd_bank] && pp_valid → 0 USB. Do not pause packer.
+    localparam [7:0] CMD_MAGIC = 8'h50;
+    localparam [7:0] OP_ABORT  = 8'h00;
+    localparam [7:0] OP_ARM    = 8'h01;
+    localparam [7:0] OP_QUERY  = 8'h02;
+    localparam [1:0] ST_IDLE   = 2'd0;
+    localparam [1:0] ST_FILL   = 2'd1;
+    localparam [1:0] ST_DUMP   = 2'd2;
+    localparam [1:0] ST_STATUS = 2'd3;
+
     wire        full0, empty0, full1, empty1;
     wire [31:0] fifo_mid;
-    wire [31:0] tx_data;
+    wire [31:0] dump_word;
     wire        tx_ready;
     wire        push = packed_valid && !full0;
     wire        xfer = !empty0 && !full1;
@@ -281,6 +306,10 @@ module pvla_capture #(
     (* ASYNC_REG = "TRUE" *) reg [1:0] fill_c1, fill_c2;
     wire        occ_ge_1024 = (fill_c2[0] != rd_done_tog[0]);
     wire        pop         = dumping && !empty1 && tx_ready;
+    wire [31:0] phy_rx_data;
+    wire        phy_rx_valid;
+    wire [3:0]  phy_rx_be;
+    reg         ovf_r;
 
     assign packed_ready = !full0;
 
@@ -316,9 +345,45 @@ module pvla_capture #(
         .din    (fifo_mid),
         .wr_en  (xfer),
         .full   (full1),
-        .dout   (tx_data),
+        .dout   (dump_word),
         .rd_en  (pop),
         .empty  (empty1)
+    );
+
+    reg  [1:0]  pkt_st;
+    reg         rx_ready_r;
+    reg [7:0]   pattern_r;
+    reg [7:0]   pct_r;
+    reg         locked_r;
+    reg [15:0]  lock_idx_r;
+    reg [15:0]  dump_samp_r;
+    reg         dumped_r;
+    reg         pending_arm;
+    wire        cmp_hit;
+    wire [1:0]  cmp_off;
+    wire        cmd_ok = phy_rx_valid && (phy_rx_data[31:24] == CMD_MAGIC);
+    wire [7:0]  cmd_op  = phy_rx_data[7:0];
+    wire [7:0]  cmd_pat = phy_rx_data[15:8];
+    wire [7:0]  cmd_pct = (phy_rx_data[23:16] > 8'd100) ? 8'd100
+                                                        : phy_rx_data[23:16];
+    wire [31:0] status_word = {
+        locked_r ? lock_idx_r : 16'hFFFF,
+        pattern_r,
+        4'b0000,
+        pending_arm,
+        dumped_r,
+        ovf_r,
+        locked_r
+    };
+    wire        phy_tx_valid = dumping ? !empty1 : (ft_bidir && (pkt_st == ST_STATUS));
+    wire [31:0] phy_tx_data  = dumping ? dump_word : status_word;
+    wire        status_fire  = (pkt_st == ST_STATUS) && tx_ready;
+
+    la_pattern_cmp u_cmp (
+        .word     (dump_word),
+        .pattern  (pattern_r),
+        .hit      (cmp_hit),
+        .byte_off (cmp_off)
     );
 
     always @(posedge cap_clk) begin
@@ -328,30 +393,132 @@ module pvla_capture #(
             dumping     <= 1'b0;
             beat        <= 10'd0;
             rd_done_tog <= 2'b00;
+            pkt_st      <= ST_IDLE;
+            rx_ready_r  <= 1'b1;
+            pattern_r   <= 8'd0;
+            pct_r       <= 8'd50;
+            locked_r    <= 1'b0;
+            lock_idx_r  <= 16'd0;
+            dump_samp_r <= 16'd0;
+            dumped_r    <= 1'b0;
+            pending_arm <= 1'b0;
+            fill_cap    <= 1'b0;
         end else begin
             fill_c1 <= wr_fill_tog;
             fill_c2 <= fill_c1;
-            if (!dumping) begin
-                beat <= 10'd0;
-                if (occ_ge_1024)
-                    dumping <= 1'b1;
-            end else if (pop) begin
-                if (beat == 10'd1023) begin
-                    dumping        <= 1'b0;
-                    rd_done_tog[0] <= ~rd_done_tog[0];
-                    beat           <= 10'd0;
-                end else
-                    beat <= beat + 10'd1;
+
+            if (dumping && pop) begin
+                if (!locked_r && cmp_hit) begin
+                    locked_r   <= 1'b1;
+                    lock_idx_r <= dump_samp_r + {14'd0, cmp_off};
+                end
+                dump_samp_r <= dump_samp_r + 16'd4;
+            end
+
+            if (!ft_bidir) begin
+                rx_ready_r <= 1'b0;
+                fill_cap   <= 1'b1;
+                if (!dumping) begin
+                    beat <= 10'd0;
+                    if (occ_ge_1024)
+                        dumping <= 1'b1;
+                end else if (pop) begin
+                    if (beat == 10'd1023) begin
+                        dumping        <= 1'b0;
+                        rd_done_tog[0] <= ~rd_done_tog[0];
+                        beat           <= 10'd0;
+                    end else
+                        beat <= beat + 10'd1;
+                end
+            end else begin
+                case (pkt_st)
+                    ST_IDLE: begin
+                        dumping     <= 1'b0;
+                        beat        <= 10'd0;
+                        rx_ready_r  <= 1'b1;
+                        fill_cap    <= 1'b0;
+                        pending_arm <= 1'b0;
+                        if (cmd_ok && (cmd_op == OP_ARM)) begin
+                            pattern_r  <= cmd_pat;
+                            pct_r      <= cmd_pct;
+                            rx_ready_r <= 1'b0;
+                            if (dumped_r) begin
+                                pending_arm <= 1'b1;
+                                pkt_st      <= ST_STATUS;
+                            end else begin
+                                locked_r    <= 1'b0;
+                                lock_idx_r  <= 16'd0;
+                                dump_samp_r <= 16'd0;
+                                dumped_r    <= 1'b0;
+                                fill_cap    <= 1'b1;
+                                pkt_st      <= ST_FILL;
+                            end
+                        end else if (cmd_ok && ((cmd_op == OP_QUERY) ||
+                                                (cmd_op == OP_ABORT))) begin
+                            if (cmd_op == OP_QUERY) begin
+                                pattern_r <= cmd_pat;
+                                pct_r     <= cmd_pct;
+                            end else
+                                dumped_r <= 1'b0;
+                            rx_ready_r <= 1'b0;
+                            pkt_st     <= ST_STATUS;
+                        end
+                    end
+                    ST_FILL: begin
+                        rx_ready_r <= 1'b0;
+                        fill_cap   <= 1'b1;
+                        dumping    <= 1'b0;
+                        if (occ_ge_1024) begin
+                            dumping <= 1'b1;
+                            pkt_st  <= ST_DUMP;
+                        end
+                    end
+                    ST_DUMP: begin
+                        rx_ready_r <= 1'b0;
+                        fill_cap   <= 1'b0;
+                        if (pop) begin
+                            if (beat == 10'd1023) begin
+                                dumping        <= 1'b0;
+                                rd_done_tog[0] <= ~rd_done_tog[0];
+                                dumped_r       <= 1'b1;
+                                beat           <= 10'd0;
+                                rx_ready_r     <= 1'b1;
+                                pkt_st         <= ST_IDLE;
+                            end else
+                                beat <= beat + 10'd1;
+                        end
+                    end
+                    ST_STATUS: begin
+                        rx_ready_r <= 1'b0;
+                        dumping    <= 1'b0;
+                        if (status_fire) begin
+                            if (pending_arm) begin
+                                pending_arm <= 1'b0;
+                                locked_r    <= 1'b0;
+                                lock_idx_r  <= 16'd0;
+                                dump_samp_r <= 16'd0;
+                                dumped_r    <= 1'b0;
+                                fill_cap    <= 1'b1;
+                                pkt_st      <= ST_FILL;
+                            end else begin
+                                rx_ready_r <= 1'b1;
+                                pkt_st     <= ST_IDLE;
+                            end
+                        end
+                    end
+                    default: pkt_st <= ST_IDLE;
+                endcase
             end
         end
     end
 
     wire wr_full  = full0;
-    wire tx_valid = dumping && !empty1;
-    wire tx_last  = tx_valid && (beat == 10'd1023);
+    wire tx_valid = phy_tx_valid;
+    wire [31:0] tx_data = phy_tx_data;
+    wire tx_last  = dumping && !empty1 && (beat == 10'd1023);
+    (* keep = "true" *) wire [7:0] pct_keep = pct_r;
 
     // Overflow: a packed word arrived while the write bank was full.
-    reg        ovf_r;
     reg [31:0] ovf_cnt_r;
     reg [31:0] drop_cnt_r;
     always @(posedge samp_clk) begin
@@ -371,12 +538,10 @@ module pvla_capture #(
     assign drop_cnt        = drop_cnt_r;
     assign fifo_empty      = empty1 && empty0;
     assign fifo_full       = wr_full;
+    assign triggered       = ft_bidir ? locked_r
+                                      : (trig_r || (src_eff != SRC_PROBE && armed_r));
 
     // ── PHY / STREAM ─────────────────────────────────────────────
-    wire [31:0] phy_rx_data;
-    wire        phy_rx_valid;
-    wire [3:0]  phy_rx_be;
-
     generate
         if (C_PHY == 0) begin : g_ft601
             ft601_sync_fifo #(
@@ -395,7 +560,7 @@ module pvla_capture #(
                 .rx_data  (phy_rx_data),
                 .rx_be    (phy_rx_be),
                 .rx_valid (phy_rx_valid),
-                .rx_ready (1'b0),
+                .rx_ready (rx_ready_r),
                 .tx_data  (tx_data),
                 .tx_be    (4'hF),
                 .tx_valid (tx_valid),
