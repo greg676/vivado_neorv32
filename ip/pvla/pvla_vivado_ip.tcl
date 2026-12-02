@@ -85,7 +85,9 @@ ipx::associate_bus_interfaces -clock s_axi_aclk -reset s_axi_aresetn [ipx::curre
 catch { ipx::associate_bus_interfaces -busif m_axis -clock sample_clk [ipx::current_core] }
 ipx::associate_bus_interfaces -clock clk -reset rst_n [ipx::current_core]
 
-# Frequency + board interfaces so Connection Automation can pick sys_clock / reset.
+# Frequency only. Do not add BOARD.ASSOCIATED_PARAM — BoardRule 102
+# reconnects sys_clock/reset on open_bd_design ([BD 41-149]).
+# bd.tcl wires clk/rst once from post_config_ip.
 proc pvla_clk_freq { ifname hz } {
   set bif [ipx::get_bus_interfaces $ifname -of_objects [ipx::current_core]]
   if {$bif eq ""} { return }
@@ -97,19 +99,6 @@ pvla_clk_freq clk 100000000
 pvla_clk_freq ft_clk 100000000
 pvla_clk_freq s_axi_aclk 100000000
 pvla_clk_freq sample_clk 100000000
-
-proc pvla_board_if { ifname param } {
-  set bif [ipx::get_bus_interfaces $ifname -of_objects [ipx::current_core]]
-  if {$bif eq ""} { return }
-  set p [ipx::add_bus_parameter BOARD.ASSOCIATED_PARAM $bif]
-  set_property value $param $p
-  ipx::add_user_parameter $param [ipx::current_core]
-  set u [ipx::get_user_parameters $param -of_objects [ipx::current_core]]
-  set_property value Custom $u
-  set_property value_resolve_type user $u
-}
-pvla_board_if clk CLK.BOARD_INTERFACE
-pvla_board_if rst_n RST.BOARD_INTERFACE
 
 # ── User parameters ─────────────────────────────────────────────
 proc pvla_user_param { name default fmt {min ""} {max ""} } {
@@ -324,7 +313,7 @@ catch {
 #   CONFIG.PRIM_IN_FREQ 100.000  CONFIG.PRIMITIVE MMCM
 
 set_property previous_version_for_upgrade greg676:user:pvla:1.0 [ipx::current_core]
-set_property core_revision 10 [ipx::current_core]
+set_property core_revision 11 [ipx::current_core]
 
 ipx::create_xgui_files [ipx::current_core]
 ipx::update_checksums [ipx::current_core]

@@ -233,8 +233,7 @@ def main() -> int:
         "50 Mword/s USB",
         "BUSIF_ENABLEMENT.s_axi_aclk", "BUSIF_ENABLEMENT.s_axi_aresetn",
         "PORT_ENABLEMENT.s_axi_aclk", "PORT_ENABLEMENT.sample_clk",
-        "PORT_ENABLEMENT.sample_rst_n", "CLK.BOARD_INTERFACE",
-        "RST.BOARD_INTERFACE", "xilinx_blockdiagram",
+        "PORT_ENABLEMENT.sample_rst_n", "xilinx_blockdiagram",
         "au_v2_sysclk.xdc", "pt_v2_sysclk.xdc",
         "BUSIFPARAM_VALUE.CLK.FREQ_HZ",
     ):
@@ -285,8 +284,11 @@ def main() -> int:
         err("packager GUI must advertise 400/200/100 MS/s, not 800/400/200")
     if "block_diagram" not in pkg:
         err("packager must add bd.tcl to the xilinx_blockdiagram file group")
-    if "CLK.BOARD_INTERFACE" not in pkg or "RST.BOARD_INTERFACE" not in pkg:
-        err("packager must associate clk/rst_n with board interfaces")
+    pkg_code = "\n".join(ln.split("#", 1)[0] for ln in pkg.splitlines())
+    if "BOARD.ASSOCIATED_PARAM" in pkg_code:
+        err("packager must not add BOARD.ASSOCIATED_PARAM (BoardRule 102 on reopen)")
+    if "BOARD.ASSOCIATED_PARAM" in xml:
+        err("component.xml must not set BOARD.ASSOCIATED_PARAM (BoardRule 102 on reopen)")
     if "au_v2_sysclk.xdc" not in pkg:
         err("packager must include Au V2 sysclk/reset XDC")
     if "s_axi_aclk" not in pkg or "C_HAS_AXI" not in pkg:
@@ -337,6 +339,8 @@ def main() -> int:
     ):
         if token not in board_xml:
             err(f"Au V2 board.xml missing {token!r}")
+    if re.search(r'name="pvla"', board_xml):
+        err("board.xml must not list pvla in ip_associated_rules (BoardRule 102 reconnects on open)")
     if 'revision id="1.0"' in board_xml:
         err("board.xml revision id must be an integer index (0), not 1.0")
     if re.search(r"ddr3|mig7", board_xml, re.I):

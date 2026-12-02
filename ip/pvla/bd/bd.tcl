@@ -8,9 +8,12 @@
 # ourselves — the Tcl path that already validates.
 #
 # One clock/reset naming scheme:
-#   board_part set  -> /sys_clock + /reset  (BoardRule 102 names)
+#   board_part set  -> /sys_clock + /reset  (same names BoardRule 102 uses)
 #   part only       -> /clk + /rst_n
 # Never create both pairs. Reuse whichever already exists.
+# Do not list pvla in board ip_associated_rules and do not set
+# BOARD.ASSOCIATED_PARAM on clk/rst_n — that retriggers BoardRule 102
+# on open_bd_design ([BD 41-149] Port reset / sys_clock already connected).
 #
 # open_bd_design calls post_propagate, not post_config_ip. Wiring
 # already lives in the .bd; do not connect again ([BD 41-149]).
@@ -197,10 +200,10 @@ proc pvla_bd_autoconnect_i { cellpath } {
     set clk_name [lindex $clk_rst 0]
     set rst_name [lindex $clk_rst 1]
 
-    if {![pvla_bd_has_net $clk_pin]} {
+    if {![pvla_bd_has_net $clk_pin] && [pvla_bd_find_port [list $clk_name sys_clock clk]] eq ""} {
       pvla_bd_connect $clk_pin [pvla_bd_ensure_clk_port $clk_name 100000000 $rst_name]
     }
-    if {![pvla_bd_has_net $rst_pin]} {
+    if {![pvla_bd_has_net $rst_pin] && [pvla_bd_find_port [list $rst_name reset rst_n]] eq ""} {
       set rst_port [pvla_bd_ensure_rst_port $rst_name]
       pvla_bd_connect $rst_pin $rst_port
       set clk_port [pvla_bd_find_port [list $clk_name sys_clock clk]]

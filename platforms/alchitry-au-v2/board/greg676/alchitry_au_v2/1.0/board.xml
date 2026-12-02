@@ -14,7 +14,7 @@
     <revision id="0">1.0</revision>
   </compatible_board_revisions>
   <file_version>1.0</file_version>
-  <description>Alchitry Au V2 (xc7a35tftg256-1) plus Ft+. 100 MHz oscillator, active-low reset. No DDR.</description>
+  <description>Alchitry Au V2 (xc7a35tftg256-1) plus Ft+. 100 MHz oscillator, active-low reset. No DDR. Catalog IP pvla wires clk/rst in bd.tcl — not BoardRule 102.</description>
   <parameters>
   </parameters>
   <jumpers>
@@ -95,16 +95,6 @@
         </associated_board_interfaces>
       </ip>
       <ip vendor="xilinx.com" library="ip" name="proc_sys_reset" ip_interface="ext_reset_in">
-        <associated_board_interfaces>
-          <associated_board_interface name="reset" order="0"/>
-        </associated_board_interfaces>
-      </ip>
-      <ip vendor="greg676" library="user" name="pvla" version="1.0" ip_interface="clk">
-        <associated_board_interfaces>
-          <associated_board_interface name="sys_clock" order="0"/>
-        </associated_board_interfaces>
-      </ip>
-      <ip vendor="greg676" library="user" name="pvla" version="1.0" ip_interface="rst_n">
         <associated_board_interfaces>
           <associated_board_interface name="reset" order="0"/>
         </associated_board_interfaces>
