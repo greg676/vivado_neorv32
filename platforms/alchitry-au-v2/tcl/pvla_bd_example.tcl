@@ -46,11 +46,13 @@ if {[file isdirectory $board_repo]} {
 }
 
 create_project -force pvla_bd $project_dir -part $part
-if {[catch { set_property board_part greg676:alchitry_au_v2:part0:1.0 [current_project] } err]} {
-  puts "Board part not applied ($err); using part $part. bd.tcl still wires clk/rst_n."
-}
 set_property ip_repo_paths $ip_repo [current_project]
 update_ip_catalog -rebuild
+if {[catch { set_property board_part greg676:alchitry_au_v2:part0:1.0 [current_project] } err]} {
+  puts "Board part not applied ($err); using part $part. bd.tcl still wires clk/rst_n."
+} else {
+  puts "Board part greg676:alchitry_au_v2:part0:1.0"
+}
 
 create_bd_design pvla_bd
 

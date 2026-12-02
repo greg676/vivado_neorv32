@@ -9,6 +9,10 @@
 #   - If C_HAS_AXI=1, clock s_axi_aclk from the same sys clock. Never invent
 #     an AXI master or an AXI interconnect.
 #
+# Idempotent: post_propagate re-runs on reopen. Never call
+# make_bd_pins_external (it suffixes _1 / _2 when the name exists).
+# Reuse existing ports and skip pins that already have a net.
+#
 # Probe ports stay on the canvas (example Tcl may export them).
 
 proc init { cellpath otherInfo } {}
@@ -27,7 +31,9 @@ proc pvla_bd_dangling { obj } {
   if {$obj eq ""} {
     return 1
   }
-  if {[string match "*intf*" [get_property CLASS $obj]]} {
+  set cls ""
+  catch { set cls [get_property CLASS $obj] }
+  if {[string match "*intf*" $cls]} {
     return [expr {[get_bd_intf_nets -quiet -of_objects $obj] eq ""}]
   }
   return [expr {[get_bd_nets -quiet -of_objects $obj] eq ""}]
@@ -80,6 +86,36 @@ proc pvla_bd_connect { pin port } {
   catch { connect_bd_net $pin $port }
 }
 
+# Promote a pin to a wrapper port of the same name. Reuses /$name if it
+# already exists so reopen / post_propagate cannot create ft_clk_1.
+proc pvla_bd_promote_pin { pin name } {
+  if {$pin eq ""} {
+    return
+  }
+  if {![pvla_bd_dangling $pin]} {
+    return
+  }
+  set port [get_bd_ports -quiet /$name]
+  if {$port eq ""} {
+    set dir I
+    catch { set dir [get_property DIR $pin] }
+    set left ""
+    catch { set left [get_property LEFT $pin] }
+    if {$left eq ""} {
+      if {[catch { set port [create_bd_port -dir $dir $name] }]} {
+        return
+      }
+    } else {
+      set right 0
+      catch { set right [get_property RIGHT $pin] }
+      if {[catch { set port [create_bd_port -dir $dir -from $left -to $right $name] }]} {
+        return
+      }
+    }
+  }
+  pvla_bd_connect $pin $port
+}
+
 # Wire one PVLA cell so validate_bd_design can succeed.
 # Safe to call more than once (skips pins that already have a net).
 proc pvla_bd_autoconnect { cellpath } {
@@ -90,8 +126,10 @@ proc pvla_bd_autoconnect { cellpath } {
 
   set phy 0
   set has_axi 0
+  set clk_src 0
   catch { set phy [get_property CONFIG.C_PHY $cell] }
   catch { set has_axi [get_property CONFIG.C_HAS_AXI $cell] }
+  catch { set clk_src [get_property CONFIG.C_SAMPLE_CLK_SRC $cell] }
 
   if {$phy == 0} {
     set clk_pin [get_bd_pins -quiet $cellpath/clk]
@@ -117,11 +155,7 @@ proc pvla_bd_autoconnect { cellpath } {
     }
 
     foreach p {ft_clk ft_wakeup ft_reset ft_rxf ft_txe ft_oe ft_rd ft_wr ft_be ft_data} {
-      set pin [get_bd_pins -quiet $cellpath/$p]
-      if {![pvla_bd_dangling $pin]} {
-        continue
-      }
-      catch { make_bd_pins_external -name $p $pin }
+      pvla_bd_promote_pin [get_bd_pins -quiet $cellpath/$p] $p
     }
     set ftclk [get_bd_ports -quiet /ft_clk]
     if {$ftclk ne ""} {
@@ -140,6 +174,19 @@ proc pvla_bd_autoconnect { cellpath } {
     set axis [get_bd_intf_pins -quiet $cellpath/m_axis]
     if {$axis ne "" && [get_bd_intf_nets -quiet -of_objects $axis] eq ""} {
       catch { make_bd_intf_pins_external -name m_axis $axis }
+    }
+  }
+
+  # PHY=0 + Clocking Wizard: sample_rst_n should be hidden. If a catalog
+  # still shows the pin, tie it to rst_n so validate is not [BD 41-759].
+  set srst [get_bd_pins -quiet $cellpath/sample_rst_n]
+  if {$srst ne "" && [pvla_bd_dangling $srst] && $phy == 0 && $clk_src == 0} {
+    set rst_port [get_bd_ports -quiet /rst_n]
+    if {$rst_port eq ""} {
+      set rst_port [get_bd_ports -quiet /reset]
+    }
+    if {$rst_port ne ""} {
+      pvla_bd_connect $srst $rst_port
     }
   }
 

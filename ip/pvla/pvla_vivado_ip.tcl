@@ -194,6 +194,8 @@ catch { set_property enablement_dependency {$C_HAS_AXI != 0} [ipx::get_bus_inter
 catch { set_property enablement_dependency {$C_PHY == 0} [ipx::get_bus_interfaces clk -of_objects [ipx::current_core]] }
 catch { set_property enablement_dependency {$C_PHY == 0} [ipx::get_bus_interfaces rst_n -of_objects [ipx::current_core]] }
 catch { set_property enablement_dependency {$C_PHY == 0} [ipx::get_bus_interfaces ft_clk -of_objects [ipx::current_core]] }
+catch { set_property enablement_dependency {$C_PHY == 1 || $C_SAMPLE_CLK_SRC == 1} [ipx::get_bus_interfaces sample_clk -of_objects [ipx::current_core]] }
+catch { set_property enablement_dependency {$C_PHY == 1 || $C_SAMPLE_CLK_SRC == 1} [ipx::get_bus_interfaces sample_rst_n -of_objects [ipx::current_core]] }
 
 # probe_i width follows C_NUM_CH (HDL parameter already drives the port)
 
@@ -322,7 +324,7 @@ catch {
 #   CONFIG.PRIM_IN_FREQ 100.000  CONFIG.PRIMITIVE MMCM
 
 set_property previous_version_for_upgrade greg676:user:pvla:1.0 [ipx::current_core]
-set_property core_revision 7 [ipx::current_core]
+set_property core_revision 8 [ipx::current_core]
 
 ipx::create_xgui_files [ipx::current_core]
 ipx::update_checksums [ipx::current_core]

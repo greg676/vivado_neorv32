@@ -116,9 +116,15 @@ def main() -> int:
     must_exist(AU / "tcl" / "pvla_bd_example.tcl")
     must_exist(AU / "rtl" / "ft601" / "ft601_sync_fifo.v")
     must_exist(AU / "rtl" / "ft601" / "ft601_reset.v")
-    must_exist(AU / "board" / "alchitry_au_v2" / "1.0" / "board.xml")
-    must_exist(AU / "board" / "alchitry_au_v2" / "1.0" / "part0_pins.xml")
-    must_exist(AU / "board" / "alchitry_au_v2" / "1.0" / "preset.xml")
+    board_dir = AU / "board" / "greg676" / "alchitry_au_v2" / "1.0"
+    must_exist(board_dir / "board.xml")
+    must_exist(board_dir / "part0_pins.xml")
+    must_exist(board_dir / "preset.xml")
+    must_exist(board_dir / "alchitry_au_v2.png")
+    must_exist(AU / "board" / "greg676" / "alchitry_au_v2" / "xitem.json")
+    stale = AU / "board" / "alchitry_au_v2" / "1.0" / "board.xml"
+    if stale.is_file():
+        err("stale board path board/alchitry_au_v2/1.0 still present; Vivado 2025.2 wants board/<vendor>/<name>/<ver>")
 
     phy = (AU / "rtl" / "ft601" / "ft601_sync_fifo.v").read_text()
     if "ALWAYS_DRIVE" not in phy:
@@ -226,7 +232,8 @@ def main() -> int:
         "400 MS/s (4ch)", "200 MS/s (8ch)", "100 MS/s (16ch)",
         "50 Mword/s USB",
         "BUSIF_ENABLEMENT.s_axi_aclk", "BUSIF_ENABLEMENT.s_axi_aresetn",
-        "PORT_ENABLEMENT.s_axi_aclk", "CLK.BOARD_INTERFACE",
+        "PORT_ENABLEMENT.s_axi_aclk", "PORT_ENABLEMENT.sample_clk",
+        "PORT_ENABLEMENT.sample_rst_n", "CLK.BOARD_INTERFACE",
         "RST.BOARD_INTERFACE", "xilinx_blockdiagram",
         "au_v2_sysclk.xdc", "pt_v2_sysclk.xdc",
         "BUSIFPARAM_VALUE.CLK.FREQ_HZ",
@@ -284,14 +291,19 @@ def main() -> int:
         err("packager must include Au V2 sysclk/reset XDC")
     if "s_axi_aclk" not in pkg or "C_HAS_AXI" not in pkg:
         err("packager must gate s_axi_aclk on C_HAS_AXI")
+    if "sample_rst_n" not in pkg or "C_SAMPLE_CLK_SRC" not in pkg:
+        err("packager must gate sample_rst_n on C_PHY / C_SAMPLE_CLK_SRC")
 
     bd = (IP / "bd" / "bd.tcl").read_text()
     for token in (
         "pvla_bd_autoconnect", "apply_bd_automation", "xilinx.com:bd_rule:board",
-        "FREQ_HZ", "s_axi_aclk", "sys_clock", "ft_clk",
+        "FREQ_HZ", "s_axi_aclk", "sys_clock", "ft_clk", "pvla_bd_promote_pin",
     ):
         if token not in bd:
             err(f"bd.tcl missing {token}")
+    bd_code = "\n".join(ln.split("#", 1)[0] for ln in bd.splitlines())
+    if re.search(r"make_bd_pins_external", bd_code):
+        err("bd.tcl must not call make_bd_pins_external (duplicates ft_* on reopen)")
     if re.search(r"create_bd_cell\s+.*(?:axi_interconnect|smartconnect|axi_vip)", bd, re.I):
         err("bd.tcl must not invent an AXI master/interconnect")
     if "create_bd_cell" in bd and "mig" in bd.lower():
@@ -303,16 +315,27 @@ def main() -> int:
     if "LVCMOS33" not in au_clk:
         err("au_v2_sysclk.xdc must be LVCMOS33")
 
-    board_xml = (AU / "board" / "alchitry_au_v2" / "1.0" / "board.xml").read_text()
+    board_xml = (AU / "board" / "greg676" / "alchitry_au_v2" / "1.0" / "board.xml").read_text()
     for token in (
         "alchitry_au_v2", "xc7a35tftg256-1", "sys_clock", "100000000",
-        "greg676", "pvla", "ACTIVE_LOW",
+        "greg676", "pvla", "ACTIVE_LOW", 'schema_version="2.2"',
+        "<images>", "<jumpers>", "<jtag_chains>", "<connections>",
+        'revision id="0"', "ip_associated_rules",
     ):
         if token not in board_xml:
             err(f"Au V2 board.xml missing {token!r}")
+    if 'revision id="1.0"' in board_xml:
+        err("board.xml revision id must be an integer index (0), not 1.0")
     if re.search(r"ddr3|mig7", board_xml, re.I):
         err("Au V2 board.xml must not describe DDR3")
-    pins_xml = (AU / "board" / "alchitry_au_v2" / "1.0" / "part0_pins.xml").read_text()
+    try:
+        import xml.etree.ElementTree as ET
+        ET.fromstring(board_xml)
+        ET.fromstring((AU / "board" / "greg676" / "alchitry_au_v2" / "1.0" / "part0_pins.xml").read_text())
+        ET.fromstring((AU / "board" / "greg676" / "alchitry_au_v2" / "1.0" / "preset.xml").read_text())
+    except ET.ParseError as exc:
+        err(f"board XML is not well-formed: {exc}")
+    pins_xml = (AU / "board" / "greg676" / "alchitry_au_v2" / "1.0" / "part0_pins.xml").read_text()
     if 'loc="N14"' not in pins_xml or 'loc="P6"' not in pins_xml:
         err("part0_pins.xml must map clk=N14 resetn=P6")
 

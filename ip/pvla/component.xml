@@ -360,12 +360,26 @@
         <spirit:wire>
           <spirit:direction>in</spirit:direction>
         </spirit:wire>
+        <spirit:vendorExtensions>
+          <xilinx:portInfo>
+            <xilinx:enablement>
+              <xilinx:isEnabled xilinx:resolve="dependent" xilinx:id="PORT_ENABLEMENT.sample_clk" xilinx:dependency="((spirit:decode(id(&apos;PARAM_VALUE.C_PHY&apos;)) = 1) or (spirit:decode(id(&apos;PARAM_VALUE.C_SAMPLE_CLK_SRC&apos;)) = 1))">false</xilinx:isEnabled>
+            </xilinx:enablement>
+          </xilinx:portInfo>
+        </spirit:vendorExtensions>
       </spirit:port>
       <spirit:port>
         <spirit:name>sample_rst_n</spirit:name>
         <spirit:wire>
           <spirit:direction>in</spirit:direction>
         </spirit:wire>
+        <spirit:vendorExtensions>
+          <xilinx:portInfo>
+            <xilinx:enablement>
+              <xilinx:isEnabled xilinx:resolve="dependent" xilinx:id="PORT_ENABLEMENT.sample_rst_n" xilinx:dependency="((spirit:decode(id(&apos;PARAM_VALUE.C_PHY&apos;)) = 1) or (spirit:decode(id(&apos;PARAM_VALUE.C_SAMPLE_CLK_SRC&apos;)) = 1))">false</xilinx:isEnabled>
+            </xilinx:enablement>
+          </xilinx:portInfo>
+        </spirit:vendorExtensions>
       </spirit:port>
       <spirit:port>
         <spirit:name>probe_i</spirit:name>
@@ -1139,7 +1153,7 @@
       </xilinx:taxonomies>
       <xilinx:displayName>PVLA</xilinx:displayName>
       <xilinx:vendorDisplayName>greg676</xilinx:vendorDisplayName>
-      <xilinx:coreRevision>7</xilinx:coreRevision>
+      <xilinx:coreRevision>8</xilinx:coreRevision>
       <xilinx:upgrades>
         <xilinx:canUpgradeFrom>greg676:user:pvla:1.0</xilinx:canUpgradeFrom>
       </xilinx:upgrades>
