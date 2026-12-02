@@ -15,6 +15,7 @@
 # This does not program flash. It does not instantiate MIG / DDR3 / NeoRV32.
 # Optional later: connect NeoRV32 AXI master to s_axi when pvla_has_axi=1.
 # PHY is the PR #18/#19 Lucid WR / 4 KiB burst core (not the old echo).
+# Clock/reset are wired by ip/pvla/bd/bd.tcl so validate_bd_design can pass.
 
 if {![info exists pvla_num_ch]}  { set pvla_num_ch  8 }
 if {![info exists pvla_phy]}     { set pvla_phy     0 }
@@ -65,34 +66,14 @@ set_property -dict [list \
 make_bd_pins_external -name probe_i [get_bd_pins pvla_0/probe_i]
 make_bd_pins_external -name status_o [get_bd_pins pvla_0/status_o]
 
-if {$pvla_phy == 0} {
-  # Board clock only for the FT601 reset sequencer. Not a sample clock.
-  make_bd_pins_external -name clk   [get_bd_pins pvla_0/clk]
-  make_bd_pins_external -name rst_n [get_bd_pins pvla_0/rst_n]
-
-  # FT601: promote pads to the wrapper with the XDC names. Do not
-  # draw cell-to-cell PHY wiring. The IP bd.tcl does the same;
-  # this loop is the explicit example and a fallback.
-  foreach p {ft_clk ft_wakeup ft_reset ft_rxf ft_txe ft_oe ft_rd ft_wr ft_be ft_data} {
-    set pin [get_bd_pins -quiet pvla_0/$p]
-    if {$pin eq ""} { continue }
-    if {[get_bd_nets -quiet -of_objects $pin] ne ""} { continue }
-    make_bd_pins_external -name $p $pin
-  }
-
-  puts "FT601 pads are wrapper ports (ft_*), not BD cell-to-cell nets."
-  puts "Pinout XDC is SCOPED_TO_REF pvla (C_BOARD=$pvla_board)."
-} else {
-  make_bd_pins_external -name sample_clk   [get_bd_pins pvla_0/sample_clk]
-  make_bd_pins_external -name sample_rst_n [get_bd_pins pvla_0/sample_rst_n]
-  make_bd_intf_pins_external -name m_axis [get_bd_intf_pins pvla_0/m_axis]
-  puts "STREAM PHY: m_axis is on the canvas; no FT601 ports."
+set bd_tcl [file join $ip_repo pvla/bd/bd.tcl]
+if {![file exists $bd_tcl]} {
+  error "missing $bd_tcl"
 }
+source $bd_tcl
+pvla_bd_autoconnect /pvla_0
 
 if {$pvla_has_axi} {
-  make_bd_intf_pins_external -name s_axi [get_bd_intf_pins pvla_0/s_axi]
-  make_bd_pins_external -name s_axi_aclk    [get_bd_pins pvla_0/s_axi_aclk]
-  make_bd_pins_external -name s_axi_aresetn [get_bd_pins pvla_0/s_axi_aresetn]
   puts "AXI-lite is external. Optional: wire NeoRV32 as master (not required)."
 }
 

@@ -3,6 +3,11 @@
 # (PR #18 Lucid WR, PR #19 4 KiB bursts). No FT601 nets on the canvas.
 # No NeoRV32. SRAM only (do not --write-flash).
 #
+# Wires clk / rst_n (and s_axi_aclk when C_HAS_AXI=1) so
+# validate_bd_design succeeds on part xc7a35tftg256-1.
+# Run Connection Automation in the GUI does the same via bd/bd.tcl
+# plus the Alchitry Au V2 board file (sys_clock / reset).
+#
 # From platforms/alchitry-au-v2:
 #   vivado -mode batch -source tcl/pvla_bd_example.tcl
 #
@@ -25,6 +30,7 @@ set script_dir  [file dirname [file normalize [info script]]]
 set plat_dir    [file dirname $script_dir]
 set repo_root   [file dirname [file dirname $plat_dir]]
 set ip_repo     [file join $repo_root ip]
+set board_repo  [file join $plat_dir board]
 set project_dir [file join $plat_dir vivado_project_pvla_bd]
 set part        xc7a35tftg256-1
 
@@ -35,7 +41,14 @@ puts "  board    : AU_V2"
 puts "  AXI-lite : $pvla_has_axi"
 puts "  ip repo  : $ip_repo"
 
+if {[file isdirectory $board_repo]} {
+  set_param board.repoPaths [list $board_repo]
+}
+
 create_project -force pvla_bd $project_dir -part $part
+if {[catch { set_property board_part greg676:alchitry_au_v2:part0:1.0 [current_project] } err]} {
+  puts "Board part not applied ($err); using part $part. bd.tcl still wires clk/rst_n."
+}
 set_property ip_repo_paths $ip_repo [current_project]
 update_ip_catalog -rebuild
 
@@ -60,26 +73,26 @@ set_property -dict [list \
 make_bd_pins_external -name probe_i [get_bd_pins pvla_0/probe_i]
 make_bd_pins_external -name status_o [get_bd_pins pvla_0/status_o]
 
-if {$pvla_phy == 0} {
-  make_bd_pins_external -name clk   [get_bd_pins pvla_0/clk]
-  make_bd_pins_external -name rst_n [get_bd_pins pvla_0/rst_n]
-  foreach p {ft_clk ft_wakeup ft_reset ft_rxf ft_txe ft_oe ft_rd ft_wr ft_be ft_data} {
-    set pin [get_bd_pins -quiet pvla_0/$p]
-    if {$pin eq ""} { continue }
-    if {[get_bd_nets -quiet -of_objects $pin] ne ""} { continue }
-    make_bd_pins_external -name $p $pin
-  }
-  puts "FT601 pads are wrapper ports (ft_*), not BD cell-to-cell nets."
-} else {
-  make_bd_pins_external -name sample_clk   [get_bd_pins pvla_0/sample_clk]
-  make_bd_pins_external -name sample_rst_n [get_bd_pins pvla_0/sample_rst_n]
-  make_bd_intf_pins_external -name m_axis [get_bd_intf_pins pvla_0/m_axis]
+# GUI "Run Connection Automation" equivalent, then the IP bd.tcl fallback.
+foreach obj [list \
+    [get_bd_intf_pins -quiet pvla_0/clk] \
+    [get_bd_pins -quiet pvla_0/clk] \
+    [get_bd_intf_pins -quiet pvla_0/rst_n] \
+    [get_bd_pins -quiet pvla_0/rst_n] \
+] {
+  if {$obj eq ""} { continue }
+  catch { apply_bd_automation -rule xilinx.com:bd_rule:board $obj }
 }
 
+set bd_tcl [file join $ip_repo pvla/bd/bd.tcl]
+if {![file exists $bd_tcl]} {
+  error "missing $bd_tcl"
+}
+source $bd_tcl
+pvla_bd_autoconnect /pvla_0
+
 if {$pvla_has_axi} {
-  make_bd_intf_pins_external -name s_axi [get_bd_intf_pins pvla_0/s_axi]
-  make_bd_pins_external -name s_axi_aclk    [get_bd_pins pvla_0/s_axi_aclk]
-  make_bd_pins_external -name s_axi_aresetn [get_bd_pins pvla_0/s_axi_aresetn]
+  puts "AXI-lite slave exported. No AXI master invented."
 }
 
 regenerate_bd_layout
