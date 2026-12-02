@@ -12,7 +12,8 @@
 #   part only       -> /clk + /rst_n
 # Never create both pairs. Reuse whichever already exists.
 #
-# Reopen / post_propagate is a no-op when pins already have a net.
+# open_bd_design calls post_propagate, not post_config_ip. Wiring
+# already lives in the .bd; do not connect again ([BD 41-149]).
 # Never make_bd_pins_external (it suffixes _1). No AXI master.
 
 proc init { cellpath otherInfo } {}
@@ -24,31 +25,40 @@ proc post_config_ip { cellpath otherInfo } {
 proc propagate { cellpath otherInfo } {}
 
 proc post_propagate { cellpath otherInfo } {
-  pvla_bd_autoconnect $cellpath
+  return
 }
 
 if {![info exists ::pvla_bd_busy]} {
   set ::pvla_bd_busy 0
 }
 
-proc pvla_bd_dangling { obj } {
+proc pvla_bd_has_net { obj } {
   if {$obj eq ""} {
+    return 0
+  }
+  set nets ""
+  catch { set nets [get_bd_nets -quiet -of_objects $obj] }
+  if {$nets ne ""} {
     return 1
   }
-  set cls ""
-  catch { set cls [get_property CLASS $obj] }
-  if {[string match "*intf*" $cls]} {
-    return [expr {[get_bd_intf_nets -quiet -of_objects $obj] eq ""}]
-  }
-  if {[get_bd_nets -quiet -of_objects $obj] ne ""} {
-    return 0
+  set inets ""
+  catch { set inets [get_bd_intf_nets -quiet -of_objects $obj] }
+  if {$inets ne ""} {
+    return 1
   }
   set netprop ""
   catch { set netprop [get_property NET $obj] }
   if {$netprop ne ""} {
-    return 0
+    return 1
   }
-  return 1
+  return 0
+}
+
+proc pvla_bd_dangling { obj } {
+  if {$obj eq ""} {
+    return 1
+  }
+  return [expr {![pvla_bd_has_net $obj]}]
 }
 
 proc pvla_bd_find_port { names } {
@@ -95,40 +105,41 @@ proc pvla_bd_connect { pin port } {
   if {$pin eq "" || $port eq ""} {
     return
   }
-  if {![pvla_bd_dangling $pin]} {
+  if {[pvla_bd_has_net $pin]} {
     return
   }
   catch { connect_bd_net $pin $port }
 }
 
-# Promote a pin to /$name. Skip if the pin already has a net. Reuse the
-# existing port; never create a second name.
+# Promote a pin to /$name. If /$name already exists this is a saved BD
+# or a prior hook run — do not connect_bd_net ([BD 41-149] on reopen).
 proc pvla_bd_promote_pin { pin name {clk_type 0} } {
   if {$pin eq ""} {
     return
   }
-  if {![pvla_bd_dangling $pin]} {
+  if {[pvla_bd_has_net $pin]} {
     return
   }
   set port [get_bd_ports -quiet /$name]
-  if {$port eq ""} {
-    set dir I
-    catch { set dir [get_property DIR $pin] }
-    set left ""
-    catch { set left [get_property LEFT $pin] }
-    set rc 1
-    if {$clk_type} {
-      set rc [catch { set port [create_bd_port -dir I -type clk -freq_hz 100000000 $name] }]
-    } elseif {$left eq ""} {
-      set rc [catch { set port [create_bd_port -dir $dir $name] }]
-    } else {
-      set right 0
-      catch { set right [get_property RIGHT $pin] }
-      set rc [catch { set port [create_bd_port -dir $dir -from $left -to $right $name] }]
-    }
-    if {$rc || $port eq ""} {
-      set port [get_bd_ports -quiet /$name]
-    }
+  if {$port ne ""} {
+    return
+  }
+  set dir I
+  catch { set dir [get_property DIR $pin] }
+  set left ""
+  catch { set left [get_property LEFT $pin] }
+  set rc 1
+  if {$clk_type} {
+    set rc [catch { set port [create_bd_port -dir I -type clk -freq_hz 100000000 $name] }]
+  } elseif {$left eq ""} {
+    set rc [catch { set port [create_bd_port -dir $dir $name] }]
+  } else {
+    set right 0
+    catch { set right [get_property RIGHT $pin] }
+    set rc [catch { set port [create_bd_port -dir $dir -from $left -to $right $name] }]
+  }
+  if {$rc || $port eq ""} {
+    set port [get_bd_ports -quiet /$name]
   }
   if {$port eq ""} {
     return
@@ -186,10 +197,10 @@ proc pvla_bd_autoconnect_i { cellpath } {
     set clk_name [lindex $clk_rst 0]
     set rst_name [lindex $clk_rst 1]
 
-    if {[pvla_bd_dangling $clk_pin]} {
+    if {![pvla_bd_has_net $clk_pin]} {
       pvla_bd_connect $clk_pin [pvla_bd_ensure_clk_port $clk_name 100000000 $rst_name]
     }
-    if {[pvla_bd_dangling $rst_pin]} {
+    if {![pvla_bd_has_net $rst_pin]} {
       set rst_port [pvla_bd_ensure_rst_port $rst_name]
       pvla_bd_connect $rst_pin $rst_port
       set clk_port [pvla_bd_find_port [list $clk_name sys_clock clk]]
@@ -211,10 +222,10 @@ proc pvla_bd_autoconnect_i { cellpath } {
   } else {
     set sclk [get_bd_pins -quiet $cellpath/sample_clk]
     set srst [get_bd_pins -quiet $cellpath/sample_rst_n]
-    if {[pvla_bd_dangling $sclk]} {
+    if {![pvla_bd_has_net $sclk]} {
       pvla_bd_connect $sclk [pvla_bd_ensure_clk_port sample_clk 100000000 sample_rst_n]
     }
-    if {[pvla_bd_dangling $srst]} {
+    if {![pvla_bd_has_net $srst]} {
       pvla_bd_connect $srst [pvla_bd_ensure_rst_port sample_rst_n]
     }
     set axis [get_bd_intf_pins -quiet $cellpath/m_axis]
@@ -224,7 +235,7 @@ proc pvla_bd_autoconnect_i { cellpath } {
   }
 
   set srst [get_bd_pins -quiet $cellpath/sample_rst_n]
-  if {$srst ne "" && [pvla_bd_dangling $srst] && $phy == 0 && $clk_src == 0} {
+  if {$srst ne "" && ![pvla_bd_has_net $srst] && $phy == 0 && $clk_src == 0} {
     set rst_port [pvla_bd_find_port {reset rst_n}]
     if {$rst_port ne ""} {
       pvla_bd_connect $srst $rst_port
@@ -235,10 +246,10 @@ proc pvla_bd_autoconnect_i { cellpath } {
   # Do not create a SmartConnect / AXI interconnect / dummy master.
   set aclk [get_bd_pins -quiet $cellpath/s_axi_aclk]
   set arst [get_bd_pins -quiet $cellpath/s_axi_aresetn]
-  if {$aclk ne "" && [pvla_bd_dangling $aclk]} {
+  if {$aclk ne "" && ![pvla_bd_has_net $aclk]} {
     pvla_bd_connect $aclk [pvla_bd_find_port {sys_clock clk}]
   }
-  if {$arst ne "" && [pvla_bd_dangling $arst]} {
+  if {$arst ne "" && ![pvla_bd_has_net $arst]} {
     pvla_bd_connect $arst [pvla_bd_find_port {reset rst_n}]
   }
   if {$has_axi} {

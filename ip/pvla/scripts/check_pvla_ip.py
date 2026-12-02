@@ -298,6 +298,7 @@ def main() -> int:
     for token in (
         "pvla_bd_autoconnect", "pvla_bd_busy", "sys_clock", "reset",
         "FREQ_HZ", "s_axi_aclk", "ft_clk", "pvla_bd_promote_pin",
+        "pvla_bd_has_net",
     ):
         if token not in bd:
             err(f"bd.tcl missing {token}")
@@ -306,6 +307,16 @@ def main() -> int:
         err("bd.tcl must not call make_bd_pins_external (duplicates ft_* on reopen)")
     if re.search(r"apply_bd_automation", bd_code):
         err("bd.tcl must not call apply_bd_automation (re-enters post_config_ip)")
+    # open_bd_design calls post_propagate; wiring already lives in the .bd.
+    m_pp = re.search(
+        r"proc\s+post_propagate\s*\{[^}]*\}\s*\{(.*?)\}",
+        bd_code,
+        re.S,
+    )
+    if not m_pp:
+        err("bd.tcl missing proc post_propagate")
+    elif "pvla_bd_autoconnect" in m_pp.group(1):
+        err("post_propagate must be a no-op (open_bd_design [BD 41-149])")
     if re.search(r"create_bd_cell\s+.*(?:axi_interconnect|smartconnect|axi_vip)", bd, re.I):
         err("bd.tcl must not invent an AXI master/interconnect")
     if "create_bd_cell" in bd and "mig" in bd.lower():
