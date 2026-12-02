@@ -1,19 +1,19 @@
 # PVLA Block Design hooks.
-# Lives in the xilinx_blockdiagram file group so Vivado actually calls
+# Lives in the xilinx_blockdiagram file group so Vivado calls
 # init / post_config_ip / post_propagate when the IP is dropped on a BD.
 #
-# What this does:
-#   - Promote FT601 pads to wrapper ports named like the SCOPED_TO_REF XDC.
-#   - Wire clk / rst_n from the Alchitry Au V2 board (sys_clock / reset) when
-#     a board part is selected, otherwise to typed external ports with FREQ_HZ.
-#   - If C_HAS_AXI=1, clock s_axi_aclk from the same sys clock. Never invent
-#     an AXI master or an AXI interconnect.
+# Do NOT call apply_bd_automation from these hooks. That re-enters
+# post_config_ip ([BD 41-1273] nested evaluations) and GUI Connection
+# Automation then reports [BD 5-145]. Wire clk/rst and promote ft_*
+# ourselves — the Tcl path that already validates.
 #
-# Idempotent: post_propagate re-runs on reopen. Never call
-# make_bd_pins_external (it suffixes _1 / _2 when the name exists).
-# Reuse existing ports and skip pins that already have a net.
+# One clock/reset naming scheme:
+#   board_part set  -> /sys_clock + /reset  (BoardRule 102 names)
+#   part only       -> /clk + /rst_n
+# Never create both pairs. Reuse whichever already exists.
 #
-# Probe ports stay on the canvas (example Tcl may export them).
+# Reopen / post_propagate is a no-op when pins already have a net.
+# Never make_bd_pins_external (it suffixes _1). No AXI master.
 
 proc init { cellpath otherInfo } {}
 
@@ -27,6 +27,10 @@ proc post_propagate { cellpath otherInfo } {
   pvla_bd_autoconnect $cellpath
 }
 
+if {![info exists ::pvla_bd_busy]} {
+  set ::pvla_bd_busy 0
+}
+
 proc pvla_bd_dangling { obj } {
   if {$obj eq ""} {
     return 1
@@ -36,41 +40,52 @@ proc pvla_bd_dangling { obj } {
   if {[string match "*intf*" $cls]} {
     return [expr {[get_bd_intf_nets -quiet -of_objects $obj] eq ""}]
   }
-  return [expr {[get_bd_nets -quiet -of_objects $obj] eq ""}]
+  if {[get_bd_nets -quiet -of_objects $obj] ne ""} {
+    return 0
+  }
+  set netprop ""
+  catch { set netprop [get_property NET $obj] }
+  if {$netprop ne ""} {
+    return 0
+  }
+  return 1
 }
 
-proc pvla_bd_try_board { rule config obj } {
-  if {$obj eq ""} {
-    return 0
+proc pvla_bd_find_port { names } {
+  foreach n $names {
+    set p [get_bd_ports -quiet /$n]
+    if {$p ne ""} {
+      return $p
+    }
   }
-  if {![pvla_bd_dangling $obj]} {
-    return 1
-  }
-  if {[current_board_part -quiet] eq ""} {
-    return 0
-  }
-  if {[catch { apply_bd_automation -rule $rule -config $config $obj }]} {
-    return 0
-  }
-  return [expr {![pvla_bd_dangling $obj]}]
+  return ""
 }
 
 proc pvla_bd_ensure_clk_port { name freq associated_reset } {
-  set port [get_bd_ports -quiet /$name]
+  set port [pvla_bd_find_port [list $name sys_clock clk]]
   if {$port eq ""} {
-    set port [create_bd_port -dir I -type clk -freq_hz $freq $name]
+    if {[catch { set port [create_bd_port -dir I -type clk -freq_hz $freq $name] }]} {
+      return ""
+    }
   }
   catch { set_property CONFIG.FREQ_HZ $freq $port }
-  if {$associated_reset ne "" && [get_bd_ports -quiet /$associated_reset] ne ""} {
-    catch { set_property CONFIG.ASSOCIATED_RESET $associated_reset $port }
+  if {$associated_reset ne "" && [pvla_bd_find_port [list $associated_reset reset rst_n]] ne ""} {
+    set rst_name $associated_reset
+    set rstp [pvla_bd_find_port [list reset rst_n $associated_reset]]
+    if {$rstp ne ""} {
+      catch { set rst_name [get_property NAME $rstp] }
+    }
+    catch { set_property CONFIG.ASSOCIATED_RESET $rst_name $port }
   }
   return $port
 }
 
 proc pvla_bd_ensure_rst_port { name } {
-  set port [get_bd_ports -quiet /$name]
+  set port [pvla_bd_find_port [list $name reset rst_n]]
   if {$port eq ""} {
-    set port [create_bd_port -dir I -type rst $name]
+    if {[catch { set port [create_bd_port -dir I -type rst $name] }]} {
+      return ""
+    }
   }
   catch { set_property CONFIG.POLARITY ACTIVE_LOW $port }
   return $port
@@ -86,9 +101,9 @@ proc pvla_bd_connect { pin port } {
   catch { connect_bd_net $pin $port }
 }
 
-# Promote a pin to a wrapper port of the same name. Reuses /$name if it
-# already exists so reopen / post_propagate cannot create ft_clk_1.
-proc pvla_bd_promote_pin { pin name } {
+# Promote a pin to /$name. Skip if the pin already has a net. Reuse the
+# existing port; never create a second name.
+proc pvla_bd_promote_pin { pin name {clk_type 0} } {
   if {$pin eq ""} {
     return
   }
@@ -101,24 +116,57 @@ proc pvla_bd_promote_pin { pin name } {
     catch { set dir [get_property DIR $pin] }
     set left ""
     catch { set left [get_property LEFT $pin] }
-    if {$left eq ""} {
-      if {[catch { set port [create_bd_port -dir $dir $name] }]} {
-        return
-      }
+    set rc 1
+    if {$clk_type} {
+      set rc [catch { set port [create_bd_port -dir I -type clk -freq_hz 100000000 $name] }]
+    } elseif {$left eq ""} {
+      set rc [catch { set port [create_bd_port -dir $dir $name] }]
     } else {
       set right 0
       catch { set right [get_property RIGHT $pin] }
-      if {[catch { set port [create_bd_port -dir $dir -from $left -to $right $name] }]} {
-        return
-      }
+      set rc [catch { set port [create_bd_port -dir $dir -from $left -to $right $name] }]
     }
+    if {$rc || $port eq ""} {
+      set port [get_bd_ports -quiet /$name]
+    }
+  }
+  if {$port eq ""} {
+    return
   }
   pvla_bd_connect $pin $port
 }
 
-# Wire one PVLA cell so validate_bd_design can succeed.
-# Safe to call more than once (skips pins that already have a net).
+proc pvla_bd_clk_rst_names {} {
+  set existing_clk [pvla_bd_find_port {sys_clock clk}]
+  set existing_rst [pvla_bd_find_port {reset rst_n}]
+  if {$existing_clk ne ""} {
+    set clk_name ""
+    catch { set clk_name [get_property NAME $existing_clk] }
+    set rst_name rst_n
+    if {$existing_rst ne ""} {
+      catch { set rst_name [get_property NAME $existing_rst] }
+    } elseif {[current_board_part -quiet] ne ""} {
+      set rst_name reset
+    }
+    return [list $clk_name $rst_name]
+  }
+  if {[current_board_part -quiet] ne ""} {
+    return {sys_clock reset}
+  }
+  return {clk rst_n}
+}
+
 proc pvla_bd_autoconnect { cellpath } {
+  if {[info exists ::pvla_bd_busy] && $::pvla_bd_busy} {
+    return
+  }
+  set ::pvla_bd_busy 1
+  catch { pvla_bd_autoconnect_i $cellpath }
+  set ::pvla_bd_busy 0
+}
+
+# Wire one PVLA cell. Safe to call more than once: connected pins are skipped.
+proc pvla_bd_autoconnect_i { cellpath } {
   set cell [get_bd_cells -quiet $cellpath]
   if {$cell eq ""} {
     return
@@ -133,29 +181,28 @@ proc pvla_bd_autoconnect { cellpath } {
 
   if {$phy == 0} {
     set clk_pin [get_bd_pins -quiet $cellpath/clk]
-    set clk_if  [get_bd_intf_pins -quiet $cellpath/clk]
     set rst_pin [get_bd_pins -quiet $cellpath/rst_n]
-    set rst_if  [get_bd_intf_pins -quiet $cellpath/rst_n]
+    set clk_rst [pvla_bd_clk_rst_names]
+    set clk_name [lindex $clk_rst 0]
+    set rst_name [lindex $clk_rst 1]
 
-    # Board Connection Automation first (needs board_part + sys_clock / reset).
-    pvla_bd_try_board xilinx.com:bd_rule:board {Board_Interface sys_clock} $clk_if
-    pvla_bd_try_board xilinx.com:bd_rule:board {Board_Interface sys_clock} $clk_pin
-    pvla_bd_try_board xilinx.com:bd_rule:board {Board_Interface reset} $rst_if
-    pvla_bd_try_board xilinx.com:bd_rule:board {Board_Interface reset} $rst_pin
-
-    # Part-only fallback: typed external ports. 100 MHz Au/Pt oscillator.
     if {[pvla_bd_dangling $clk_pin]} {
-      set clk_port [pvla_bd_ensure_clk_port clk 100000000 rst_n]
-      pvla_bd_connect $clk_pin $clk_port
+      pvla_bd_connect $clk_pin [pvla_bd_ensure_clk_port $clk_name 100000000 $rst_name]
     }
     if {[pvla_bd_dangling $rst_pin]} {
-      set rst_port [pvla_bd_ensure_rst_port rst_n]
+      set rst_port [pvla_bd_ensure_rst_port $rst_name]
       pvla_bd_connect $rst_pin $rst_port
-      catch { set_property CONFIG.ASSOCIATED_RESET rst_n [get_bd_ports -quiet /clk] }
+      set clk_port [pvla_bd_find_port [list $clk_name sys_clock clk]]
+      if {$clk_port ne "" && $rst_port ne ""} {
+        set rn $rst_name
+        catch { set rn [get_property NAME $rst_port] }
+        catch { set_property CONFIG.ASSOCIATED_RESET $rn $clk_port }
+      }
     }
 
-    foreach p {ft_clk ft_wakeup ft_reset ft_rxf ft_txe ft_oe ft_rd ft_wr ft_be ft_data} {
-      pvla_bd_promote_pin [get_bd_pins -quiet $cellpath/$p] $p
+    pvla_bd_promote_pin [get_bd_pins -quiet $cellpath/ft_clk] ft_clk 1
+    foreach p {ft_wakeup ft_reset ft_rxf ft_txe ft_oe ft_rd ft_wr ft_be ft_data} {
+      pvla_bd_promote_pin [get_bd_pins -quiet $cellpath/$p] $p 0
     }
     set ftclk [get_bd_ports -quiet /ft_clk]
     if {$ftclk ne ""} {
@@ -165,8 +212,7 @@ proc pvla_bd_autoconnect { cellpath } {
     set sclk [get_bd_pins -quiet $cellpath/sample_clk]
     set srst [get_bd_pins -quiet $cellpath/sample_rst_n]
     if {[pvla_bd_dangling $sclk]} {
-      set p [pvla_bd_ensure_clk_port sample_clk 100000000 sample_rst_n]
-      pvla_bd_connect $sclk $p
+      pvla_bd_connect $sclk [pvla_bd_ensure_clk_port sample_clk 100000000 sample_rst_n]
     }
     if {[pvla_bd_dangling $srst]} {
       pvla_bd_connect $srst [pvla_bd_ensure_rst_port sample_rst_n]
@@ -177,41 +223,23 @@ proc pvla_bd_autoconnect { cellpath } {
     }
   }
 
-  # PHY=0 + Clocking Wizard: sample_rst_n should be hidden. If a catalog
-  # still shows the pin, tie it to rst_n so validate is not [BD 41-759].
   set srst [get_bd_pins -quiet $cellpath/sample_rst_n]
   if {$srst ne "" && [pvla_bd_dangling $srst] && $phy == 0 && $clk_src == 0} {
-    set rst_port [get_bd_ports -quiet /rst_n]
-    if {$rst_port eq ""} {
-      set rst_port [get_bd_ports -quiet /reset]
-    }
+    set rst_port [pvla_bd_find_port {reset rst_n}]
     if {$rst_port ne ""} {
       pvla_bd_connect $srst $rst_port
     }
   }
 
-  # AXI-lite is optional and off by default. If the pin still exists (GUI
-  # enablement missed it, or C_HAS_AXI=1), clock it from sys clk. Do not
-  # create a SmartConnect / AXI interconnect / dummy master.
+  # AXI-lite is optional and off by default. Clock from the same sys clock.
+  # Do not create a SmartConnect / AXI interconnect / dummy master.
   set aclk [get_bd_pins -quiet $cellpath/s_axi_aclk]
   set arst [get_bd_pins -quiet $cellpath/s_axi_aresetn]
-  if {$aclk ne ""} {
-    set clk_port [get_bd_ports -quiet /clk]
-    if {$clk_port eq ""} {
-      set clk_port [get_bd_ports -quiet /sys_clock]
-    }
-    if {[pvla_bd_dangling $aclk] && $clk_port ne ""} {
-      pvla_bd_connect $aclk $clk_port
-    }
+  if {$aclk ne "" && [pvla_bd_dangling $aclk]} {
+    pvla_bd_connect $aclk [pvla_bd_find_port {sys_clock clk}]
   }
-  if {$arst ne ""} {
-    set rst_port [get_bd_ports -quiet /rst_n]
-    if {$rst_port eq ""} {
-      set rst_port [get_bd_ports -quiet /reset]
-    }
-    if {[pvla_bd_dangling $arst] && $rst_port ne ""} {
-      pvla_bd_connect $arst $rst_port
-    }
+  if {$arst ne "" && [pvla_bd_dangling $arst]} {
+    pvla_bd_connect $arst [pvla_bd_find_port {reset rst_n}]
   }
   if {$has_axi} {
     set saxi [get_bd_intf_pins -quiet $cellpath/s_axi]

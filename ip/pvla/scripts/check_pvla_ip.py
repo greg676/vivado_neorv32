@@ -296,14 +296,16 @@ def main() -> int:
 
     bd = (IP / "bd" / "bd.tcl").read_text()
     for token in (
-        "pvla_bd_autoconnect", "apply_bd_automation", "xilinx.com:bd_rule:board",
-        "FREQ_HZ", "s_axi_aclk", "sys_clock", "ft_clk", "pvla_bd_promote_pin",
+        "pvla_bd_autoconnect", "pvla_bd_busy", "sys_clock", "reset",
+        "FREQ_HZ", "s_axi_aclk", "ft_clk", "pvla_bd_promote_pin",
     ):
         if token not in bd:
             err(f"bd.tcl missing {token}")
     bd_code = "\n".join(ln.split("#", 1)[0] for ln in bd.splitlines())
     if re.search(r"make_bd_pins_external", bd_code):
         err("bd.tcl must not call make_bd_pins_external (duplicates ft_* on reopen)")
+    if re.search(r"apply_bd_automation", bd_code):
+        err("bd.tcl must not call apply_bd_automation (re-enters post_config_ip)")
     if re.search(r"create_bd_cell\s+.*(?:axi_interconnect|smartconnect|axi_vip)", bd, re.I):
         err("bd.tcl must not invent an AXI master/interconnect")
     if "create_bd_cell" in bd and "mig" in bd.lower():
@@ -365,6 +367,8 @@ def main() -> int:
             err(f"{example_path.name}: must validate_bd_design")
         if re.search(r"axi_interconnect|smartconnect|jtag_axi", code_lines, re.I):
             err(f"{example_path.name}: must not invent an AXI master")
+        if re.search(r"apply_bd_automation", code_lines):
+            err(f"{example_path.name}: must not call apply_bd_automation (nested post_config_ip)")
 
     golden = IP / "scripts" / "tb_pvla_word_packer.py"
     must_exist(golden)

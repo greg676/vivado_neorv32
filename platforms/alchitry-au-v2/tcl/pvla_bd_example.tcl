@@ -3,10 +3,10 @@
 # (PR #18 Lucid WR, PR #19 4 KiB bursts). No FT601 nets on the canvas.
 # No NeoRV32. SRAM only (do not --write-flash).
 #
-# Wires clk / rst_n (and s_axi_aclk when C_HAS_AXI=1) so
-# validate_bd_design succeeds on part xc7a35tftg256-1.
-# Run Connection Automation in the GUI does the same via bd/bd.tcl
-# plus the Alchitry Au V2 board file (sys_clock / reset).
+# Wires /sys_clock + /reset (board_part) or /clk + /rst_n (part only),
+# and s_axi_aclk when C_HAS_AXI=1, so validate_bd_design succeeds on
+# xc7a35tftg256-1. bd/bd.tcl does that wiring; it does not call
+# apply_bd_automation (that re-enters post_config_ip).
 #
 # From platforms/alchitry-au-v2:
 #   vivado -mode batch -source tcl/pvla_bd_example.tcl
@@ -74,17 +74,6 @@ set_property -dict [list \
 
 make_bd_pins_external -name probe_i [get_bd_pins pvla_0/probe_i]
 make_bd_pins_external -name status_o [get_bd_pins pvla_0/status_o]
-
-# GUI "Run Connection Automation" equivalent, then the IP bd.tcl fallback.
-foreach obj [list \
-    [get_bd_intf_pins -quiet pvla_0/clk] \
-    [get_bd_pins -quiet pvla_0/clk] \
-    [get_bd_intf_pins -quiet pvla_0/rst_n] \
-    [get_bd_pins -quiet pvla_0/rst_n] \
-] {
-  if {$obj eq ""} { continue }
-  catch { apply_bd_automation -rule xilinx.com:bd_rule:board $obj }
-}
 
 set bd_tcl [file join $ip_repo pvla/bd/bd.tcl]
 if {![file exists $bd_tcl]} {
