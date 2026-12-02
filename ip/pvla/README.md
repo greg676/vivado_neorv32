@@ -16,6 +16,8 @@ Refresh the catalog. Drop **PVLA** on a Block Design. Default config streams an 
 
 FT601 pads are I/O of the IP so an IP-scoped XDC can bind package pins (the MIG “pin file” analogue). They are **not** meant to be wired cell-to-cell on the canvas.
 
+**Connection Automation:** `bd/bd.tcl` (xilinx_blockdiagram) wires the cell itself. It does **not** call `apply_bd_automation` (that re-enters `post_config_ip`). With a board part the ports are `/sys_clock` + `/reset`; otherwise `/clk` + `/rst_n`. Never both. FT601 pads are promoted as `ft_*` without `make_bd_pins_external`. Reopen is a no-op when nets already exist. AXI-lite stays off (`C_HAS_AXI=0`); when enabled, `s_axi_aclk` shares that sys clock — no dummy AXI master. `sample_clk` / `sample_rst_n` are hidden unless STREAM or an external sample clock is selected. `tcl/pvla_bd_example.tcl` registers `platforms/alchitry-au-v2/board` (`greg676/alchitry_au_v2/1.0`, schema 2.2) and should `validate_bd_design` on `xc7a35tftg256-1`.
+
 ## Packing (32-bit USB word, `BE=0xF`)
 
 | `C_NUM_CH` | Samples / word | Layout (oldest → newest) |

@@ -98,6 +98,8 @@ def main() -> int:
         "xdc/ftplus_ft601_timing.xdc",
         "xdc/ftplus_ft601_impl.xdc",
         "xdc/br_bank_a_8ch.xdc",
+        "xdc/au_v2_sysclk.xdc",
+        "xdc/pt_v2_sysclk.xdc",
     ]
     meta = [
         "component.xml",
@@ -114,6 +116,15 @@ def main() -> int:
     must_exist(AU / "tcl" / "pvla_bd_example.tcl")
     must_exist(AU / "rtl" / "ft601" / "ft601_sync_fifo.v")
     must_exist(AU / "rtl" / "ft601" / "ft601_reset.v")
+    board_dir = AU / "board" / "greg676" / "alchitry_au_v2" / "1.0"
+    must_exist(board_dir / "board.xml")
+    must_exist(board_dir / "part0_pins.xml")
+    must_exist(board_dir / "preset.xml")
+    must_exist(board_dir / "alchitry_au_v2.png")
+    must_exist(AU / "board" / "greg676" / "alchitry_au_v2" / "xitem.json")
+    stale = AU / "board" / "alchitry_au_v2" / "1.0" / "board.xml"
+    if stale.is_file():
+        err("stale board path board/alchitry_au_v2/1.0 still present; Vivado 2025.2 wants board/<vendor>/<name>/<ver>")
 
     phy = (AU / "rtl" / "ft601" / "ft601_sync_fifo.v").read_text()
     if "ALWAYS_DRIVE" not in phy:
@@ -220,11 +231,24 @@ def main() -> int:
         "4 ch (8 samples/word)", "IOBUF 245",
         "400 MS/s (4ch)", "200 MS/s (8ch)", "100 MS/s (16ch)",
         "50 Mword/s USB",
+        "BUSIF_ENABLEMENT.s_axi_aclk", "BUSIF_ENABLEMENT.s_axi_aresetn",
+        "PORT_ENABLEMENT.s_axi_aclk", "PORT_ENABLEMENT.sample_clk",
+        "PORT_ENABLEMENT.sample_rst_n", "xilinx_blockdiagram",
+        "au_v2_sysclk.xdc", "pt_v2_sysclk.xdc",
+        "BUSIFPARAM_VALUE.CLK.FREQ_HZ",
     ):
         if token not in xml:
             err(f"component.xml missing {token!r}")
     if "xilinx:fileInfo" in xml:
         err("component.xml must not use nested xilinx:fileInfo (IP_Flow 19-395)")
+    if "BUSIF_ENABLEMENT.s_axi_aclk" in xml and "C_HAS_AXI" not in xml.split("BUSIF_ENABLEMENT.s_axi_aclk")[1][:400]:
+        err("s_axi_aclk bus enablement must depend on C_HAS_AXI")
+    m_has = re.search(
+        r'PARAM_VALUE.C_HAS_AXI" spirit:choiceRef="choice_list_bool">(\d+)',
+        xml,
+    )
+    if m_has and m_has.group(1) != "0":
+        err("component.xml default C_HAS_AXI must stay 0")
     if "alchitry-platinum-v2/rtl/la/" in xml:
         err("component.xml still references the old platinum LA stack")
     if "alchitry-platinum-v2/rtl/ft601/" in xml:
@@ -258,6 +282,79 @@ def main() -> int:
         err("packager GUI must offer C_PAD_MODE (IOBUF vs ALWAYS_DRIVE)")
     if "400/200/100" not in pkg and "400 MS/s" not in pkg:
         err("packager GUI must advertise 400/200/100 MS/s, not 800/400/200")
+    if "block_diagram" not in pkg:
+        err("packager must add bd.tcl to the xilinx_blockdiagram file group")
+    pkg_code = "\n".join(ln.split("#", 1)[0] for ln in pkg.splitlines())
+    if "BOARD.ASSOCIATED_PARAM" in pkg_code:
+        err("packager must not add BOARD.ASSOCIATED_PARAM (BoardRule 102 on reopen)")
+    if "BOARD.ASSOCIATED_PARAM" in xml:
+        err("component.xml must not set BOARD.ASSOCIATED_PARAM (BoardRule 102 on reopen)")
+    if "au_v2_sysclk.xdc" not in pkg:
+        err("packager must include Au V2 sysclk/reset XDC")
+    if "s_axi_aclk" not in pkg or "C_HAS_AXI" not in pkg:
+        err("packager must gate s_axi_aclk on C_HAS_AXI")
+    if "sample_rst_n" not in pkg or "C_SAMPLE_CLK_SRC" not in pkg:
+        err("packager must gate sample_rst_n on C_PHY / C_SAMPLE_CLK_SRC")
+
+    bd = (IP / "bd" / "bd.tcl").read_text()
+    for token in (
+        "pvla_bd_autoconnect", "pvla_bd_busy", "sys_clock", "reset",
+        "FREQ_HZ", "s_axi_aclk", "ft_clk", "pvla_bd_promote_pin",
+        "pvla_bd_has_net",
+    ):
+        if token not in bd:
+            err(f"bd.tcl missing {token}")
+    bd_code = "\n".join(ln.split("#", 1)[0] for ln in bd.splitlines())
+    if re.search(r"make_bd_pins_external", bd_code):
+        err("bd.tcl must not call make_bd_pins_external (duplicates ft_* on reopen)")
+    if re.search(r"apply_bd_automation", bd_code):
+        err("bd.tcl must not call apply_bd_automation (re-enters post_config_ip)")
+    # open_bd_design calls post_propagate; wiring already lives in the .bd.
+    m_pp = re.search(
+        r"proc\s+post_propagate\s*\{[^}]*\}\s*\{(.*?)\}",
+        bd_code,
+        re.S,
+    )
+    if not m_pp:
+        err("bd.tcl missing proc post_propagate")
+    elif "pvla_bd_autoconnect" in m_pp.group(1):
+        err("post_propagate must be a no-op (open_bd_design [BD 41-149])")
+    if re.search(r"create_bd_cell\s+.*(?:axi_interconnect|smartconnect|axi_vip)", bd, re.I):
+        err("bd.tcl must not invent an AXI master/interconnect")
+    if "create_bd_cell" in bd and "mig" in bd.lower():
+        err("bd.tcl must not instantiate MIG")
+
+    au_clk = (IP / "xdc" / "au_v2_sysclk.xdc").read_text()
+    if "N14" not in au_clk or "P6" not in au_clk:
+        err("au_v2_sysclk.xdc must pin clk=N14 rst_n=P6")
+    if "LVCMOS33" not in au_clk:
+        err("au_v2_sysclk.xdc must be LVCMOS33")
+
+    board_xml = (AU / "board" / "greg676" / "alchitry_au_v2" / "1.0" / "board.xml").read_text()
+    for token in (
+        "alchitry_au_v2", "xc7a35tftg256-1", "sys_clock", "100000000",
+        "greg676", "pvla", "ACTIVE_LOW", 'schema_version="2.2"',
+        "<images>", "<jumpers>", "<jtag_chains>", "<connections>",
+        'revision id="0"', "ip_associated_rules",
+    ):
+        if token not in board_xml:
+            err(f"Au V2 board.xml missing {token!r}")
+    if re.search(r'name="pvla"', board_xml):
+        err("board.xml must not list pvla in ip_associated_rules (BoardRule 102 reconnects on open)")
+    if 'revision id="1.0"' in board_xml:
+        err("board.xml revision id must be an integer index (0), not 1.0")
+    if re.search(r"ddr3|mig7", board_xml, re.I):
+        err("Au V2 board.xml must not describe DDR3")
+    try:
+        import xml.etree.ElementTree as ET
+        ET.fromstring(board_xml)
+        ET.fromstring((AU / "board" / "greg676" / "alchitry_au_v2" / "1.0" / "part0_pins.xml").read_text())
+        ET.fromstring((AU / "board" / "greg676" / "alchitry_au_v2" / "1.0" / "preset.xml").read_text())
+    except ET.ParseError as exc:
+        err(f"board XML is not well-formed: {exc}")
+    pins_xml = (AU / "board" / "greg676" / "alchitry_au_v2" / "1.0" / "part0_pins.xml").read_text()
+    if 'loc="N14"' not in pins_xml or 'loc="P6"' not in pins_xml:
+        err("part0_pins.xml must map clk=N14 resetn=P6")
 
     for example_path in (
         PLAT / "tcl" / "pvla_bd_example.tcl",
@@ -279,6 +376,14 @@ def main() -> int:
             err(f"{example_path}: must not instantiate MIG")
         if re.search(r"create_bd_cell\s+.*neorv32", code_lines, re.I):
             err(f"{example_path}: must not instantiate NeoRV32")
+        if "pvla_bd_autoconnect" not in example:
+            err(f"{example_path.name}: must call pvla_bd_autoconnect")
+        if "validate_bd_design" not in example:
+            err(f"{example_path.name}: must validate_bd_design")
+        if re.search(r"axi_interconnect|smartconnect|jtag_axi", code_lines, re.I):
+            err(f"{example_path.name}: must not invent an AXI master")
+        if re.search(r"apply_bd_automation", code_lines):
+            err(f"{example_path.name}: must not call apply_bd_automation (nested post_config_ip)")
 
     golden = IP / "scripts" / "tb_pvla_word_packer.py"
     must_exist(golden)

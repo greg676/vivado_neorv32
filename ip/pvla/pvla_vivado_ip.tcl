@@ -83,6 +83,22 @@ ipx::infer_bus_interfaces [ipx::current_core]
 ipx::associate_bus_interfaces -busif s_axi -clock s_axi_aclk [ipx::current_core]
 ipx::associate_bus_interfaces -clock s_axi_aclk -reset s_axi_aresetn [ipx::current_core]
 catch { ipx::associate_bus_interfaces -busif m_axis -clock sample_clk [ipx::current_core] }
+ipx::associate_bus_interfaces -clock clk -reset rst_n [ipx::current_core]
+
+# Frequency only. Do not add BOARD.ASSOCIATED_PARAM — BoardRule 102
+# reconnects sys_clock/reset on open_bd_design ([BD 41-149]).
+# bd.tcl wires clk/rst once from post_config_ip.
+proc pvla_clk_freq { ifname hz } {
+  set bif [ipx::get_bus_interfaces $ifname -of_objects [ipx::current_core]]
+  if {$bif eq ""} { return }
+  set p [ipx::add_bus_parameter FREQ_HZ $bif]
+  set_property value $hz $p
+  set_property value_resolve_type generated $p
+}
+pvla_clk_freq clk 100000000
+pvla_clk_freq ft_clk 100000000
+pvla_clk_freq s_axi_aclk 100000000
+pvla_clk_freq sample_clk 100000000
 
 # ── User parameters ─────────────────────────────────────────────
 proc pvla_user_param { name default fmt {min ""} {max ""} } {
@@ -162,6 +178,13 @@ set_property enablement_dependency {$C_PHY == 0} [ipx::get_ports rst_n -of_objec
 set_property enablement_dependency {$C_HAS_AXI != 0} [ipx::get_ports s_axi_* -of_objects [ipx::current_core]]
 catch { set_property enablement_dependency {$C_PHY == 1} [ipx::get_bus_interfaces m_axis -of_objects [ipx::current_core]] }
 catch { set_property enablement_dependency {$C_HAS_AXI != 0} [ipx::get_bus_interfaces s_axi -of_objects [ipx::current_core]] }
+catch { set_property enablement_dependency {$C_HAS_AXI != 0} [ipx::get_bus_interfaces s_axi_aclk -of_objects [ipx::current_core]] }
+catch { set_property enablement_dependency {$C_HAS_AXI != 0} [ipx::get_bus_interfaces s_axi_aresetn -of_objects [ipx::current_core]] }
+catch { set_property enablement_dependency {$C_PHY == 0} [ipx::get_bus_interfaces clk -of_objects [ipx::current_core]] }
+catch { set_property enablement_dependency {$C_PHY == 0} [ipx::get_bus_interfaces rst_n -of_objects [ipx::current_core]] }
+catch { set_property enablement_dependency {$C_PHY == 0} [ipx::get_bus_interfaces ft_clk -of_objects [ipx::current_core]] }
+catch { set_property enablement_dependency {$C_PHY == 1 || $C_SAMPLE_CLK_SRC == 1} [ipx::get_bus_interfaces sample_clk -of_objects [ipx::current_core]] }
+catch { set_property enablement_dependency {$C_PHY == 1 || $C_SAMPLE_CLK_SRC == 1} [ipx::get_bus_interfaces sample_rst_n -of_objects [ipx::current_core]] }
 
 # probe_i width follows C_NUM_CH (HDL parameter already drives the port)
 
@@ -191,6 +214,8 @@ set f_au    [pvla_add_xdc xdc/ftplus_ft601_au_v2.xdc 1]
 set f_time  [pvla_add_xdc xdc/ftplus_ft601_timing.xdc 1]
 set f_impl  [pvla_add_xdc xdc/ftplus_ft601_impl.xdc 0]
 set f_br    [pvla_add_xdc xdc/br_bank_a_8ch.xdc 1]
+set f_auclk [pvla_add_xdc xdc/au_v2_sysclk.xdc 1]
+set f_ptclk [pvla_add_xdc xdc/pt_v2_sysclk.xdc 1]
 
 set_property enablement_tcl_expr {$C_PHY == 0 && $C_BOARD == 0} $f_alpha
 set_property enablement_tcl_expr {$C_PHY == 0 && $C_BOARD == 1} $f_v2
@@ -198,6 +223,8 @@ set_property enablement_tcl_expr {$C_PHY == 0 && $C_BOARD == 2} $f_au
 set_property enablement_tcl_expr {$C_PHY == 0} $f_time
 set_property enablement_tcl_expr {$C_PHY == 0} $f_impl
 set_property enablement_tcl_expr {$C_INCLUDE_BR_XDC != 0} $f_br
+set_property enablement_tcl_expr {$C_PHY == 0 && $C_BOARD == 2} $f_auclk
+set_property enablement_tcl_expr {$C_PHY == 0 && ($C_BOARD == 0 || $C_BOARD == 1)} $f_ptclk
 
 # ── GUI (same helpers as NEORV32) ───────────────────────────────
 proc setup_ip_gui {} {
@@ -264,8 +291,15 @@ proc setup_ip_gui {} {
 setup_ip_gui
 
 # ── BD Tcl + GUI + upgrade ──────────────────────────────────────
-set bd_grp [ipx::add_file_group -type {block_diagram_automation} {} [ipx::current_core]]
-ipx::add_file bd/bd.tcl [ipx::get_file_groups xilinx_blockdiagramautomation -of_objects [ipx::current_core]]
+# xilinx_blockdiagram is the group Vivado sources for init/post_propagate.
+# Keep a copy in blockdiagramautomation so Connection Automation sees it too.
+set bd_hooks [ipx::add_file_group -type {block_diagram} {} [ipx::current_core]]
+ipx::add_file bd/bd.tcl $bd_hooks
+set_property type tclSource [ipx::get_files bd/bd.tcl -of_objects $bd_hooks]
+catch {
+  set bd_auto [ipx::add_file_group -type {block_diagram_automation} {} [ipx::current_core]]
+  ipx::add_file bd/bd.tcl $bd_auto
+}
 
 # Real Clocking Wizard (PG065) when this script runs in Vivado. Zip catalog
 # still uses hdl/pvla_clk_wiz.v (same 7 outs / enables, MMCME2_ADV) because
@@ -279,7 +313,7 @@ ipx::add_file bd/bd.tcl [ipx::get_file_groups xilinx_blockdiagramautomation -of_
 #   CONFIG.PRIM_IN_FREQ 100.000  CONFIG.PRIMITIVE MMCM
 
 set_property previous_version_for_upgrade greg676:user:pvla:1.0 [ipx::current_core]
-set_property core_revision 6 [ipx::current_core]
+set_property core_revision 11 [ipx::current_core]
 
 ipx::create_xgui_files [ipx::current_core]
 ipx::update_checksums [ipx::current_core]
